@@ -146,6 +146,8 @@ export const orderPreviews = pgTable("order_previews", {
   subtotal: integer("subtotal").notNull(),
   deliveryFee: integer("delivery_fee").notNull(),
   total: integer("total").notNull(),
+  prepMinutes: integer("prep_minutes").notNull(),
+  travelMinutes: integer("travel_minutes").notNull(),
   etaMinutes: integer("eta_minutes").notNull(),
   highValue: boolean("high_value").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
@@ -171,6 +173,8 @@ export const orders = pgTable(
     subtotal: integer("subtotal").notNull(),
     deliveryFee: integer("delivery_fee").notNull(),
     total: integer("total").notNull(),
+    prepMinutes: integer("prep_minutes").notNull(),
+    travelMinutes: integer("travel_minutes").notNull(),
     etaMinutes: integer("eta_minutes").notNull(),
     deliveryAddress: text("delivery_address").notNull(), // snapshot of profile address
     placedAt: timestamp("placed_at", { withTimezone: true }).notNull().defaultNow(),

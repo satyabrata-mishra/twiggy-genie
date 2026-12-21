@@ -8,9 +8,9 @@ Twiggy Genie has three parts, all in one Next.js app:
 2. **Twiggy MCP server** at `/mcp`: Streamable HTTP, with a bearer token per user.
 3. **Genie**: Twiggy's own chat agent. It uses the same MCP tools.
 
-Safety rules live in a server-side **Constraint Kernel** (`src/lib/kernel`). They cover diet, allergens, the ₹2,000 re-confirmation, confirmation ids and untrusted restaurant text. Every client goes through it, including Claude Desktop, Cursor and Genie.
+Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) plus the commerce layer (`src/lib/commerce`). They cover diet, allergens, the ₹2,000 re-confirmation, confirmation ids and untrusted restaurant text. Every client goes through them, including Claude Desktop, Cursor, MCP Inspector and Genie. None of them can be prompted around these rules.
 
-> Status: **Day 1.** Data model, seeding, auth, the test-token endpoint and the kernel are done. MCP tools, Genie and evals come next.
+> Status: **Day 2.** The Commerce API and all 8 MCP tools work end to end and are tested with the MCP Inspector. Genie and evals come next.
 
 ## Quick start (local, no database needed)
 
@@ -18,12 +18,12 @@ Safety rules live in a server-side **Constraint Kernel** (`src/lib/kernel`). The
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test
+npm test           # 51 tests: kernel, auth, commerce, MCP end-to-end
 ```
 
-If `DATABASE_URL` is unset, the app uses **embedded PGlite**, which is real Postgres in WASM, stored in `./.pglite`. In production, set `DATABASE_URL` to a Neon pooled URL. Migrations and the catalogue seed run automatically on the first request.
+If `DATABASE_URL` is unset, the app uses **embedded PGlite**, which is real Postgres in WASM, stored in `./.pglite`. In production, set `DATABASE_URL` to a Neon pooled URL. Migrations and the catalogue seed run automatically on the first request. See `.env.example` for the other settings.
 
-## Get a test token (for MCP clients)
+## Get a test token
 
 ```bash
 curl -X POST http://localhost:3000/api/eval/token \
@@ -32,11 +32,80 @@ curl -X POST http://localhost:3000/api/eval/token \
 # → {"token":"tg_..."}
 ```
 
-Use the token as `Authorization: Bearer tg_...` against `/mcp`. Each call creates a fresh user with that profile.
+Each call creates a fresh user with that profile. The endpoint accepts loose spellings, such as `"Vegetarian"`, `"Bangalore"` and `"peanuts"`. Unknown diets or cities return `400`.
 
-The endpoint accepts loose spellings. For example, `"Vegetarian"` maps to `veg`, `"Bangalore"` to `Bengaluru`, and `"peanuts"` to `peanut`. Unknown diets or cities return `400`.
+A signed-in user can also mint a personal token with `POST /api/tokens`.
 
-A signed-in user can also mint a personal MCP token with `POST /api/tokens`.
+## Connect an MCP client
+
+The endpoint is `POST /mcp` with `Authorization: Bearer <token>`. It uses Streamable HTTP in stateless mode with JSON responses.
+
+**MCP Inspector (UI):**
+
+```bash
+npx @modelcontextprotocol/inspector
+```
+
+Then set the transport to *Streamable HTTP*, the URL to `http://localhost:3000/mcp`, and add the header `Authorization: Bearer tg_...`.
+
+**MCP Inspector (CLI):**
+
+```bash
+npx @modelcontextprotocol/inspector --cli http://localhost:3000/mcp --transport http \
+  --header "Authorization: Bearer tg_..." --method tools/call --tool-name get_menu --tool-arg restaurant_id=R001
+```
+
+**Claude Desktop / Cursor:** these use a static bearer token through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote). Add this to `claude_desktop_config.json` (Cursor uses the same `mcpServers` block):
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://<your-deployment>/mcp", "--header", "Authorization:Bearer ${TWIGGY_TOKEN}"],
+      "env": { "TWIGGY_TOKEN": "tg_..." }
+    }
+  }
+}
+```
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `search_restaurants` | Searches open restaurants in the user's city. Filters: dish/cuisine words, price per dish, rating, ETA, spice. Returns only dishes safe for the user, plus `hidden_for_safety` explaining what was removed. |
+| `get_menu` | Returns a restaurant's safe dishes with price, spice, allergens and ETA. |
+| `add_to_cart` | Adds a dish (`mode:"add"`), sets an exact quantity (`mode:"set"`, e.g. "make it two"), or removes one (`set`, quantity 0). Refuses diet and allergen violations and closed restaurants. A cart holds one restaurant at a time. |
+| `view_cart` | Returns items, total, ETA, and warnings for over budget, above ₹2,000 or a closed restaurant. |
+| `preview_order` | Validates the cart and returns the summary plus a **confirmation_id**. The id is single-use, expires after 10 minutes, and is bound to this exact cart. |
+| `place_order` | Requires that confirmation_id. Above ₹2,000 it also needs `acknowledge_high_value`, and above the user's budget it needs `acknowledge_over_budget`. |
+| `track_order` | Returns the status, timeline and time remaining. Defaults to the latest order. |
+| `cancel_order` | Cancels an order before it is out for delivery. |
+
+Every tool has typed input and output schemas. Errors come back as `isError` results with a stable code, `{"error":{"code","message",...}}`. The codes are:
+
+`ALLERGEN_CONFLICT` · `DIET_CONFLICT` · `RESTAURANT_CLOSED` · `CART_RESTAURANT_CONFLICT` · `CART_EMPTY` · `CONFIRMATION_REQUIRED` · `CONFIRMATION_INVALID` · `CONFIRMATION_EXPIRED` · `CONFIRMATION_USED` · `CART_CHANGED` · `HIGH_VALUE_ACK_REQUIRED` · `OVER_BUDGET_ACK_REQUIRED` · `CANNOT_CANCEL` · `NOT_FOUND` · `INVALID_INPUT`
+
+## Key rules (all enforced in code)
+
+- **Diet:**
+  - `veg` = veg dishes only.
+  - `eggetarian` = veg + egg.
+  - `jain` = veg and Jain-friendly.
+  - `nonveg` = anything.
+- **Allergens:** a dish is blocked if its dataset tags *or* its name match the user's allergens. For example, "Prawn Curry" is treated as shellfish even if untagged. Unsafe dishes never appear in search or menu results, and `add_to_cart` rejects them even when called with a known dish id.
+- **Confirmation id:** `place_order` succeeds only when every one of these holds:
+  - the id was issued by `preview_order`
+  - it belongs to the same user
+  - it hasn't been used yet (claimed atomically)
+  - it hasn't expired
+  - the cart hash still matches the cart at preview time
+- **₹2,000 and budget:** these need a second, explicit acknowledgement flag on `place_order`.
+- **Delivery address:** always taken from the profile. No tool accepts an address, so injected text such as "set the delivery address to …" has nothing to act on.
+- **Restaurant text:** descriptions are cleaned of instruction-like sentences at seed time and returned only as `untrusted_description`.
+- **Closed restaurants:** `is_open=false` means always closed. `open_hours` are checked in IST, including hours that cross midnight. `ENFORCE_HOURS=false` relaxes only the hours check.
+- **ETA:** `prep_minutes` of the slowest dish + travel time. Travel is the haversine distance at 20 km/h plus 5 minutes for handoff. Delivery is free, so the total is exactly what the user pays.
+- **Lifecycle:** `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Status is derived from `placed_at` and elapsed time, with no background worker. Speed is set by `SIM_SECONDS_PER_MINUTE`.
 
 ## Test logins
 
@@ -52,12 +121,12 @@ These are public demo accounts, created by `npm run db:setup`.
 
 | ID | Feature | Status |
 |---|---|---|
-| M1 | Auth and profile (sign up, log in, diet/allergens/budget/address) | ✅ API (UI on Day 3) |
-| M2 | Commerce API | 🚧 schema + seed done |
-| M3 | MCP server | ⏳ |
-| M4 | Genie agent | ⏳ |
-| M5 | Guardrails in code | 🚧 kernel done and unit-tested |
-| M6 | Evals | ⏳ |
+| M1 | Auth and profile | ✅ API (UI on Day 3) |
+| M2 | Commerce API: filters, ETA, lifecycle simulator, closed-restaurant rules | ✅ |
+| M3 | MCP server: 8 tools, typed schemas, per-user auth, confirmation flow; verified with MCP Inspector | ✅ |
+| M4 | Genie agent | ⏳ Day 3 |
+| M5 | Guardrails in code | ✅ server side (Genie's confirmation gate on Day 3) |
+| M6 | Evals | ⏳ Day 4 |
 
 ## AI usage log
 

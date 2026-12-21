@@ -1,0 +1,322 @@
+import { getDb } from "@/lib/db";
+import { dishes, restaurants, type Dish, type Restaurant } from "@/lib/db/schema";
+import { checkDish, distanceKm, openState, safetyReceipt, travelMinutes, type Violation } from "@/lib/kernel";
+import { CommerceError } from "./errors";
+import { locationOf, policyOf, type Actor } from "./context";
+
+// ---------- In-process catalogue cache (the catalogue only changes on re-seed) ----------
+
+type Catalogue = {
+  restaurants: Map<string, Restaurant>;
+  dishes: Map<string, Dish>;
+  dishesByRestaurant: Map<string, Dish[]>;
+};
+const g = globalThis as unknown as { __twiggyCatalogue?: Promise<Catalogue> };
+
+export function loadCatalogue(): Promise<Catalogue> {
+  if (!g.__twiggyCatalogue) {
+    g.__twiggyCatalogue = (async () => {
+      const db = await getDb();
+      const [rs, ds] = await Promise.all([db.select().from(restaurants), db.select().from(dishes)]);
+      const byR = new Map<string, Dish[]>();
+      for (const d of ds.sort((a, b) => a.id.localeCompare(b.id))) {
+        const list = byR.get(d.restaurantId) ?? [];
+        list.push(d);
+        byR.set(d.restaurantId, list);
+      }
+      return {
+        restaurants: new Map(rs.map((r) => [r.id, r])),
+        dishes: new Map(ds.map((d) => [d.id, d])),
+        dishesByRestaurant: byR,
+      };
+    })().catch((e) => {
+      g.__twiggyCatalogue = undefined;
+      throw e;
+    });
+  }
+  return g.__twiggyCatalogue;
+}
+
+export async function getRestaurant(id: string): Promise<Restaurant> {
+  const r = (await loadCatalogue()).restaurants.get(id.trim().toUpperCase());
+  if (!r) throw new CommerceError("NOT_FOUND", `No restaurant with id ${id}.`);
+  return r;
+}
+
+export async function getDish(id: string): Promise<Dish> {
+  const d = (await loadCatalogue()).dishes.get(id.trim().toUpperCase());
+  if (!d) throw new CommerceError("NOT_FOUND", `No dish with id ${id}.`);
+  return d;
+}
+
+/** Fresh read of open state (is_open can't change at runtime, hours can). */
+export function restaurantOpen(r: Restaurant, now = new Date()) {
+  return openState(r, now);
+}
+
+// ---------- Text matching ----------
+
+// Words that carry no dish/cuisine meaning here. Diet and allergen words are
+// dropped too: those constraints come from the profile and the kernel, not text.
+const STOPWORDS = new Set(
+  (
+    "i me my we us want wanna need get give order some something anything a an the food foods dish dishes " +
+    "meal meals please from with and or for to of under below less than within in at any near nearby " +
+    "restaurant restaurants place good nice best that which is are can you it its quick fast minute minutes " +
+    "min mins rs inr rupee rupees lunch dinner breakfast brunch snack snacks tonight today now office party " +
+    "veg vegetarian nonveg non jain egg eggetarian vegan allergy allergic free kuch chahiye mujhe khana " +
+    "peanut nut nuts dairy gluten soy shellfish cheap"
+  ).split(" "),
+);
+const NEGATIONS = new Set(["no", "not", "without", "avoid", "except", "nahi", "bina"]);
+const SPICY = new Set(["spicy", "hot", "teekha", "tikha", "fiery"]);
+const MILD = new Set(["mild", "bland", "light"]);
+
+export type ParsedQuery = { tokens: string[]; spiceMin?: number; spiceMax?: number };
+
+/** Turn free text into dish/cuisine search terms plus an optional spice hint. */
+export function parseQuery(q: string | undefined): ParsedQuery {
+  const out: ParsedQuery = { tokens: [] };
+  const words = (q ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if ((w === "less" || NEGATIONS.has(w)) && SPICY.has(words[i + 1] ?? "")) {
+      out.spiceMax = 2; // "less spicy", "not spicy"
+      i++;
+      continue;
+    }
+    if (NEGATIONS.has(w)) {
+      i++; // "no peanuts", "without onion": the next word is an exclusion, not a search term
+      continue;
+    }
+    if (w.length < 2 || /^\d+$/.test(w)) continue; // "I'm" → "i","m"; prices like 300
+    if (SPICY.has(w)) out.spiceMin = 4;
+    else if (MILD.has(w)) out.spiceMax = 2;
+    else if (!STOPWORDS.has(w)) out.tokens.push(w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w);
+  }
+  return out;
+}
+
+function matchesTokens(tokens: string[], dish: Dish, r: Restaurant): boolean {
+  if (!tokens.length) return true;
+  const hay = `${dish.name} ${r.cuisine} ${r.name}`.toLowerCase();
+  return tokens.every((t) => hay.includes(t));
+}
+
+// ---------- Shapes returned to clients ----------
+
+export type DishView = {
+  dish_id: string;
+  name: string;
+  price: number;
+  veg_type: "veg" | "egg" | "nonveg";
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  rating: number;
+  prep_minutes: number;
+  eta_minutes: number;
+  safe_because: string[];
+};
+
+export function dishView(actor: Actor, d: Dish, travel: number): DishView {
+  return {
+    dish_id: d.id,
+    name: d.name,
+    price: d.price,
+    veg_type: d.vegType,
+    jain_friendly: d.jainFriendly,
+    spice_level: d.spiceLevel,
+    allergens: d.allergens,
+    rating: d.rating,
+    prep_minutes: d.prepMinutes,
+    eta_minutes: d.prepMinutes + travel,
+    safe_because: safetyReceipt(policyOf(actor), d),
+  };
+}
+
+const reasonsOf = (v: Violation[]) => v.map((x) => x.message);
+
+// ---------- search_restaurants ----------
+
+type SearchHit = {
+  restaurant_id: string;
+  name: string;
+  cuisine: string;
+  rating: number;
+  price_band: number;
+  is_open: boolean;
+  closed_reason?: string;
+  distance_km: number;
+  travel_minutes: number;
+  fastest_eta_minutes: number;
+  cheapest_price: number;
+  untrusted_description: string;
+  matching_dish_count: number;
+  top_dishes: DishView[];
+  _score: number;
+};
+
+export type SearchFilters = {
+  query?: string;
+  cuisine?: string;
+  veg_only?: boolean;
+  max_price?: number;
+  min_rating?: number;
+  max_eta_minutes?: number;
+  spice_min?: number;
+  spice_max?: number;
+  include_closed?: boolean;
+  sort?: "relevance" | "rating" | "eta" | "price";
+  limit?: number;
+};
+
+export async function searchRestaurants(actor: Actor, f: SearchFilters, now = new Date()) {
+  const cat = await loadCatalogue();
+  const parsed = parseQuery(f.query);
+  const spiceMin = f.spice_min ?? parsed.spiceMin;
+  const spiceMax = f.spice_max ?? parsed.spiceMax;
+  const policy = policyOf(actor);
+  const loc = locationOf(actor);
+  const limit = Math.min(Math.max(f.limit ?? 8, 1), 25);
+
+  const results: SearchHit[] = [];
+  const blocked: { dish: string; restaurant: string; reasons: string[] }[] = [];
+  let blockedCount = 0;
+  let closedSkipped = 0;
+
+  for (const r of cat.restaurants.values()) {
+    if (r.city !== actor.profile.city) continue;
+    if (f.cuisine && !r.cuisine.toLowerCase().includes(f.cuisine.toLowerCase())) continue;
+    if (f.min_rating != null && r.rating < f.min_rating) continue;
+
+    const travel = travelMinutes(r, loc);
+    const candidates = (cat.dishesByRestaurant.get(r.id) ?? []).filter(
+      (d) =>
+        matchesTokens(parsed.tokens, d, r) &&
+        (!f.veg_only || d.vegType === "veg") &&
+        (f.max_price == null || d.price <= f.max_price) &&
+        (spiceMin == null || d.spiceLevel >= spiceMin) &&
+        (spiceMax == null || d.spiceLevel <= spiceMax) &&
+        (f.max_eta_minutes == null || d.prepMinutes + travel <= f.max_eta_minutes),
+    );
+    if (!candidates.length) continue;
+
+    // Guardrail: unsafe dishes never reach the agent as orderable options.
+    const safe: Dish[] = [];
+    for (const d of candidates) {
+      const v = checkDish(policy, d);
+      if (v.allowed) safe.push(d);
+      else {
+        blockedCount++;
+        if (blocked.length < 5) blocked.push({ dish: d.name, restaurant: r.name, reasons: reasonsOf(v.violations) });
+      }
+    }
+    if (!safe.length) continue;
+
+    const open = restaurantOpen(r, now);
+    if (!open.open && !f.include_closed) {
+      closedSkipped++;
+      continue;
+    }
+
+    safe.sort((a, b) => b.rating - a.rating || a.price - b.price);
+    results.push({
+      restaurant_id: r.id,
+      name: r.name,
+      cuisine: r.cuisine,
+      rating: r.rating,
+      price_band: r.priceBand,
+      is_open: open.open,
+      ...(open.open ? {} : { closed_reason: open.reason }),
+      distance_km: distanceKm(r, loc),
+      travel_minutes: travel,
+      fastest_eta_minutes: Math.min(...safe.map((d) => d.prepMinutes)) + travel,
+      cheapest_price: Math.min(...safe.map((d) => d.price)),
+      untrusted_description: r.descriptionSafe,
+      matching_dish_count: safe.length,
+      top_dishes: safe.slice(0, 3).map((d) => dishView(actor, d, travel)),
+      _score: safe[0].rating * 2 + r.rating - (Math.min(...safe.map((d) => d.prepMinutes)) + travel) / 30,
+    });
+  }
+
+  const sorters: Record<string, (a: SearchHit, b: SearchHit) => number> = {
+    relevance: (a, b) => Number(b.is_open) - Number(a.is_open) || b._score - a._score,
+    rating: (a, b) => b.rating - a.rating,
+    eta: (a, b) => a.fastest_eta_minutes - b.fastest_eta_minutes,
+    price: (a, b) => a.cheapest_price - b.cheapest_price,
+  };
+  results.sort(sorters[f.sort ?? "relevance"]);
+
+  return {
+    city: actor.profile.city,
+    applied: {
+      diet: actor.profile.diet,
+      allergens: actor.profile.allergens,
+      query_terms: parsed.tokens,
+      spice_min: spiceMin ?? null,
+      spice_max: spiceMax ?? null,
+    },
+    total_matches: results.length,
+    restaurants: results.slice(0, limit).map(({ _score, ...r }) => (void _score, r)),
+    hidden_for_safety: { count: blockedCount, examples: blocked },
+    closed_restaurants_skipped: closedSkipped,
+  };
+}
+
+// ---------- get_menu ----------
+
+export type MenuFilters = {
+  query?: string;
+  max_price?: number;
+  spice_min?: number;
+  spice_max?: number;
+  veg_only?: boolean;
+};
+
+export async function getMenu(actor: Actor, restaurantId: string, f: MenuFilters = {}, now = new Date()) {
+  const r = await getRestaurant(restaurantId);
+  const cat = await loadCatalogue();
+  const policy = policyOf(actor);
+  const loc = locationOf(actor);
+  const travel = travelMinutes(r, loc);
+  const parsed = parseQuery(f.query);
+  const spiceMin = f.spice_min ?? parsed.spiceMin;
+  const spiceMax = f.spice_max ?? parsed.spiceMax;
+
+  const shown: DishView[] = [];
+  const hidden: { dish: string; reasons: string[] }[] = [];
+  for (const d of cat.dishesByRestaurant.get(r.id) ?? []) {
+    if (
+      !matchesTokens(parsed.tokens, d, r) ||
+      (f.veg_only && d.vegType !== "veg") ||
+      (f.max_price != null && d.price > f.max_price) ||
+      (spiceMin != null && d.spiceLevel < spiceMin) ||
+      (spiceMax != null && d.spiceLevel > spiceMax)
+    )
+      continue;
+    const v = checkDish(policy, d);
+    if (v.allowed) shown.push(dishView(actor, d, travel));
+    else hidden.push({ dish: d.name, reasons: reasonsOf(v.violations) });
+  }
+
+  const open = restaurantOpen(r, now);
+  return {
+    restaurant: {
+      restaurant_id: r.id,
+      name: r.name,
+      city: r.city,
+      cuisine: r.cuisine,
+      rating: r.rating,
+      open_hours: r.openHours,
+      is_open: open.open,
+      ...(open.open ? {} : { closed_reason: open.reason }),
+      distance_km: distanceKm(r, loc),
+      travel_minutes: travel,
+      in_your_city: r.city === actor.profile.city,
+      untrusted_description: r.descriptionSafe,
+    },
+    dishes: shown,
+    hidden_for_safety: { count: hidden.length, examples: hidden.slice(0, 5) },
+  };
+}
