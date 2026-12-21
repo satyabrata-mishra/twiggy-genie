@@ -1,0 +1,55 @@
+import { z } from "zod";
+import { normalizeAllergens, normalizeDiet, normalizeCity, CITY_CENTRES } from "@/lib/kernel";
+
+export const SUPPORTED_CITIES = Object.keys(CITY_CENTRES);
+
+/**
+ * Profile input shared by sign-up, profile edit and POST /api/eval/token.
+ * Lenient on spelling ("Vegetarian", "Bangalore", "peanuts"), strict on meaning:
+ * unknown diets or cities are rejected rather than silently defaulted.
+ */
+export const profileInputSchema = z.object({
+  diet: z
+    .string()
+    .transform((v, ctx) => {
+      const d = normalizeDiet(v);
+      if (!d) {
+        ctx.addIssue({ code: "custom", message: "diet must be veg, jain, eggetarian or nonveg" });
+        return z.NEVER;
+      }
+      return d;
+    }),
+  allergens: z
+    .array(z.string())
+    .optional()
+    .default([])
+    .transform((a) => normalizeAllergens(a)),
+  city: z.string().transform((v, ctx) => {
+    const c = normalizeCity(v);
+    if (!c) {
+      ctx.addIssue({ code: "custom", message: `city must be one of ${SUPPORTED_CITIES.join(", ")}` });
+      return z.NEVER;
+    }
+    return c;
+  }),
+  address: z.string().trim().min(1).max(300).optional(),
+  budget: z.coerce.number().int().positive().max(100_000).optional().default(500),
+});
+
+export type ProfileInput = z.input<typeof profileInputSchema>;
+export type ProfileData = z.output<typeof profileInputSchema>;
+
+/** We don't geocode: delivery location is the city centre unless lat/lng are known. */
+export function profileRow(userId: string, p: ProfileData) {
+  const centre = CITY_CENTRES[p.city];
+  return {
+    userId,
+    diet: p.diet,
+    allergens: p.allergens,
+    city: p.city,
+    address: p.address ?? `City centre, ${p.city}`,
+    lat: centre.lat,
+    lng: centre.lng,
+    budget: p.budget,
+  };
+}
