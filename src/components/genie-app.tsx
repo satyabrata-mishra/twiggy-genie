@@ -1,0 +1,224 @@
+"use client";
+
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport, type UIMessage } from "ai";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CartView } from "@/lib/commerce/cart";
+import { api } from "./api";
+import { CartPanel, type OrderView } from "./cart-panel";
+import { ProfileDialog } from "./profile-dialog";
+import type { ProfileForm } from "./profile-fields";
+import { RichText } from "./rich-text";
+import { ToolTrace, type ToolPart } from "./tool-trace";
+
+const STARTERS = ["Something spicy under ₹300 in 30 minutes", "I want paneer tikka", "Kuch halka khana hai, jaldi", "Something nice"];
+
+const finishedTools = (m: UIMessage) => (m.parts as ToolPart[]).filter((p) => p.type === "dynamic-tool" && p.state === "output-available");
+
+/** True when Genie's last step was an order preview (or the gate holding one) that still needs a yes. */
+function awaitingYes(messages: UIMessage[]): boolean {
+  const last = messages[messages.length - 1];
+  if (last?.role !== "assistant") return false;
+  const out = finishedTools(last).at(-1)?.output as
+    | { confirmation_id?: string; preview?: { confirmation_id?: string }; error?: { code: string } }
+    | undefined;
+  return !!(out?.confirmation_id ?? out?.preview?.confirmation_id) || !!out?.error?.code.startsWith("AWAITING");
+}
+
+export function GenieApp({ name, initialProfile }: { name: string; initialProfile: ProfileForm }) {
+  const router = useRouter();
+  const [profile, setProfile] = useState(initialProfile);
+  const [editing, setEditing] = useState(false);
+  const [cart, setCart] = useState<CartView | null>(null);
+  const [order, setOrder] = useState<OrderView | null>(null);
+  const [cartError, setCartError] = useState<string | null>(null);
+  const [cartBusy, setCartBusy] = useState(false);
+  const [input, setInput] = useState("");
+  const logRef = useRef<HTMLDivElement>(null);
+
+  const { messages, sendMessage, status, error, regenerate, stop } = useChat({
+    transport: new DefaultChatTransport({ api: "/api/chat" }),
+  });
+  const working = status === "submitted" || status === "streaming";
+
+  const refresh = useCallback(async () => {
+    try {
+      const [c, o] = await Promise.all([api<CartView>("/api/cart"), api<{ orders: OrderView[] }>("/api/orders")]);
+      setCart(c);
+      setOrder(o.orders[0] ?? null);
+      setCartError(null);
+    } catch (e) {
+      setCartError((e as Error).message);
+    }
+  }, []);
+
+  // The cart panel follows the agent: re-read it after every finished tool call.
+  const toolCount = messages.reduce((n, m) => n + finishedTools(m).length, 0);
+  useEffect(() => {
+    void refresh();
+  }, [toolCount, refresh]);
+
+  // Live tracking while an order is on its way.
+  const activeOrderId = order && order.status !== "DELIVERED" && order.status !== "CANCELLED" ? order.order_id : null;
+  useEffect(() => {
+    if (!activeOrderId) return;
+    const t = setInterval(() => api<OrderView>(`/api/orders/${activeOrderId}`).then(setOrder, () => {}), 3000);
+    return () => clearInterval(t);
+  }, [activeOrderId]);
+
+  useEffect(() => {
+    logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
+  }, [messages, status]);
+
+  function send(text: string) {
+    if (!text.trim() || working) return;
+    void sendMessage({ text: text.trim() });
+    setInput("");
+  }
+
+  async function cartAction(path: string, body?: unknown) {
+    setCartBusy(true);
+    try {
+      await api(path, { method: "POST", body });
+      await refresh();
+    } catch (e) {
+      setCartError((e as Error).message);
+    }
+    setCartBusy(false);
+  }
+
+  const chips = [
+    profile.diet === "nonveg" ? "non-veg" : profile.diet,
+    ...profile.allergens.map((a) => `no ${a.replace("_", " ")}`),
+    profile.city,
+    `₹${profile.budget}`,
+  ];
+
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-6xl flex-col px-4 lg:h-dvh">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 py-4">
+        <p className="font-display text-xl font-bold text-leaf">Twiggy Genie</p>
+        <ul className="flex flex-wrap gap-1.5 text-sm" aria-label="Rules Genie follows for you">
+          {chips.map((c) => (
+            <li key={c} className="rounded-full bg-leaf-soft px-2.5 py-1">
+              {c}
+            </li>
+          ))}
+        </ul>
+        <div className="ml-auto flex gap-4 text-sm text-muted">
+          <button onClick={() => setEditing(true)} className="hover:text-ink">
+            Profile
+          </button>
+          <button onClick={() => api("/api/auth/logout", { method: "POST" }).then(() => router.refresh())} className="hover:text-ink">
+            Log out
+          </button>
+        </div>
+      </header>
+
+      <div className="grid flex-1 gap-6 pb-4 lg:min-h-0 lg:grid-cols-[1fr_22rem]">
+        <main className="flex h-[75dvh] flex-col rounded-2xl border border-line bg-surface lg:h-auto lg:min-h-0">
+          <div ref={logRef} className="flex-1 space-y-5 overflow-y-auto p-5" role="log" aria-label="Conversation with Genie">
+            {messages.length === 0 && (
+              <div className="py-8">
+                <h1 className="font-display text-3xl font-bold text-balance">Hi {name.split(" ")[0]}, what are you craving?</h1>
+                <p className="mt-2 text-muted">Name a dish, or just a mood, a price and a time limit.</p>
+                <div className="mt-5 flex flex-wrap gap-2">
+                  {STARTERS.map((s) => (
+                    <button key={s} onClick={() => send(s)} className="rounded-full border border-line px-4 py-2 text-left hover:border-leaf">
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {messages.map((m) =>
+              m.role === "user" ? (
+                <div key={m.id} className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-leaf px-4 py-2.5 text-leaf-ink">
+                  {m.parts.map((p, i) => (p.type === "text" ? <span key={i}>{p.text}</span> : null))}
+                </div>
+              ) : (
+                <div key={m.id} className="max-w-[92%] space-y-2">
+                  {m.parts.map((p, i) => {
+                    if (p.type === "text") return <RichText key={i} text={p.text} />;
+                    return p.type === "dynamic-tool" ? <ToolTrace key={i} part={p as ToolPart} /> : null;
+                  })}
+                </div>
+              ),
+            )}
+            {status === "submitted" && <p className="animate-pulse text-sm text-muted">Genie is thinking…</p>}
+            {error && (
+              <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-chili-soft px-4 py-3 text-sm text-chili">
+                <span>Genie couldn&apos;t finish that reply. Check your cart, then try again.</span>
+                <button onClick={() => regenerate()} className="font-medium underline underline-offset-4">
+                  Try again
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-line p-4">
+            {!working && awaitingYes(messages) && (
+              <div className="mb-3 flex gap-2">
+                <button onClick={() => send("Yes, place it")} className="rounded-full bg-mango px-4 py-2 font-medium text-[#2b1b00]">
+                  Yes, place it
+                </button>
+                <button onClick={() => send("No, don't order yet")} className="rounded-full border border-line px-4 py-2 hover:border-leaf">
+                  Not yet
+                </button>
+              </div>
+            )}
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                send(input);
+              }}
+            >
+              <input
+                aria-label="Message Genie"
+                className="min-w-0 flex-1 rounded-full border border-line bg-bg px-5 py-3 placeholder:text-muted"
+                placeholder="Spicy, under ₹300, in 30 minutes"
+                value={input}
+                maxLength={1000}
+                onChange={(e) => setInput(e.target.value)}
+              />
+              {working ? (
+                <button type="button" onClick={() => stop()} className="rounded-full border border-line px-5 py-3 font-medium">
+                  Stop
+                </button>
+              ) : (
+                <button disabled={!input.trim()} className="rounded-full bg-leaf px-5 py-3 font-medium text-leaf-ink disabled:opacity-50">
+                  Send
+                </button>
+              )}
+            </form>
+          </div>
+        </main>
+
+        <aside className="lg:overflow-y-auto">
+          <CartPanel
+            cart={cart}
+            order={order}
+            error={cartError}
+            busy={cartBusy || working}
+            onQuantity={(dish_id, quantity) => cartAction("/api/cart", { dish_id, quantity, mode: "set" })}
+            onCancel={(id) => cartAction(`/api/orders/${id}/cancel`)}
+            onReview={() => send("Show me the order summary")}
+          />
+        </aside>
+      </div>
+
+      {editing && (
+        <ProfileDialog
+          profile={profile}
+          onClose={() => setEditing(false)}
+          onSaved={(p) => {
+            setProfile(p);
+            void refresh();
+          }}
+        />
+      )}
+    </div>
+  );
+}

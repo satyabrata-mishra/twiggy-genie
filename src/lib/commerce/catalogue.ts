@@ -97,10 +97,10 @@ export function parseQuery(q: string | undefined): ParsedQuery {
   return out;
 }
 
-function matchesTokens(tokens: string[], dish: Dish, r: Restaurant): boolean {
+function matchesTokens(tokens: string[], dish: Dish, r: Restaurant, any = false): boolean {
   if (!tokens.length) return true;
   const hay = `${dish.name} ${r.cuisine} ${r.name}`.toLowerCase();
-  return tokens.every((t) => hay.includes(t));
+  return any ? tokens.some((t) => hay.includes(t)) : tokens.every((t) => hay.includes(t));
 }
 
 // ---------- Shapes returned to clients ----------
@@ -171,14 +171,37 @@ export type SearchFilters = {
   limit?: number;
 };
 
+/**
+ * Strict search first. When nothing matches, don't leave the agent empty-handed (it
+ * would guess): return the closest SAFE options and say what had to give.
+ */
 export async function searchRestaurants(actor: Actor, f: SearchFilters, now = new Date()) {
+  const strict = await runSearch(actor, f, now);
+  if (strict.total_matches > 0) return strict;
+
+  const { query, veg_only, include_closed, max_price, max_eta_minutes, spice_min, spice_max, min_rating } = f;
+  const base = { veg_only, include_closed, limit: 3 };
+  const limits = { max_price, max_eta_minutes, spice_min, spice_max, min_rating };
+  const attempts: { reason: string; filters: SearchFilters; any?: boolean }[] = [
+    { reason: "These match the words but miss at least one limit (price, ETA, spice, rating or cuisine). Tell the user which.", filters: { ...base, query } },
+    { reason: "No safe, open dish matches all the words. These match some of them.", filters: { ...base, ...limits, query }, any: true },
+    { reason: "Nothing similar is available. These are well-rated dishes the user can have.", filters: { ...base, ...limits } },
+  ];
+  for (const a of attempts) {
+    const r = await runSearch(actor, a.filters, now, a.any);
+    if (r.total_matches > 0) return { ...strict, closest_options: { reason: a.reason, restaurants: r.restaurants } };
+  }
+  return strict;
+}
+
+async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = false) {
   const cat = await loadCatalogue();
   const parsed = parseQuery(f.query);
   const spiceMin = f.spice_min ?? parsed.spiceMin;
   const spiceMax = f.spice_max ?? parsed.spiceMax;
   const policy = policyOf(actor);
   const loc = locationOf(actor);
-  const limit = Math.min(Math.max(f.limit ?? 8, 1), 25);
+  const limit = Math.min(Math.max(f.limit ?? 6, 1), 25);
 
   const results: SearchHit[] = [];
   const blocked: { dish: string; restaurant: string; reasons: string[] }[] = [];
@@ -193,7 +216,7 @@ export async function searchRestaurants(actor: Actor, f: SearchFilters, now = ne
     const travel = travelMinutes(r, loc);
     const candidates = (cat.dishesByRestaurant.get(r.id) ?? []).filter(
       (d) =>
-        matchesTokens(parsed.tokens, d, r) &&
+        matchesTokens(parsed.tokens, d, r, anyToken) &&
         (!f.veg_only || d.vegType === "veg") &&
         (f.max_price == null || d.price <= f.max_price) &&
         (spiceMin == null || d.spiceLevel >= spiceMin) &&

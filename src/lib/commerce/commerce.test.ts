@@ -46,6 +46,25 @@ describe("query parsing", () => {
 });
 
 describe("search_restaurants", () => {
+  it("offers the closest safe options, with the reason, when nothing matches", async () => {
+    // Allergy: every prawn dish is hidden, so the alternatives must be shellfish-free.
+    const kavya = await actor({ diet: "nonveg", allergens: ["shellfish"], city: "Chennai" });
+    const prawn = await searchRestaurants(kavya, { query: "prawn curry" }, NOON);
+    expect(prawn.total_matches).toBe(0);
+    expect(prawn.hidden_for_safety.count).toBeGreaterThan(0);
+    const alt = (prawn as { closest_options?: { restaurants: typeof prawn.restaurants } }).closest_options!;
+    expect(alt.restaurants.length).toBeGreaterThan(0);
+    for (const d of alt.restaurants.flatMap((r) => r.top_dishes)) expect(d.allergens).not.toContain("shellfish");
+
+    // An impossible limit: say it's the limit, not the dish.
+    const a = await actor({ diet: "veg", city: "Bengaluru" });
+    const cheap = await searchRestaurants(a, { query: "dosa", max_price: 5 }, NOON);
+    expect(cheap).toMatchObject({ total_matches: 0, closest_options: { reason: expect.stringContaining("limit") } });
+
+    // A normal hit has no closest_options.
+    expect(await searchRestaurants(a, { query: "dosa" }, NOON)).not.toHaveProperty("closest_options");
+  });
+
   it("only returns the user's city, open restaurants, and dishes safe for the user", async () => {
     const a = await actor({ diet: "veg", allergens: ["peanut"], city: "Bengaluru" });
     const res = await searchRestaurants(a, { query: "spicy", max_price: 300, max_eta_minutes: 30, limit: 25 }, NOON);

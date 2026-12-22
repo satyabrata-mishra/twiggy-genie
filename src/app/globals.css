@@ -1,26 +1,81 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light dark;
+  --bg: #f3f6f0;
+  --surface: #ffffff;
+  --ink: #15211a;
+  --muted: #5b6b61;
+  --line: #d8e0d6;
+  --leaf: #17653a;
+  --leaf-ink: #ffffff;
+  --leaf-soft: #e2efe3;
+  --mango: #ffb020;
+  --mango-soft: #fff1d1;
+  --mango-ink: #6b4300;
+  --chili: #b8321f;
+  --chili-soft: #fbe6e1;
 }
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --bg: #0f1612;
+    --surface: #18211b;
+    --ink: #e9f0ea;
+    --muted: #9db0a3;
+    --line: #2b3830;
+    --leaf: #6fcf8f;
+    --leaf-ink: #0c1a11;
+    --leaf-soft: #1f3327;
+    --mango-soft: #3a2c0f;
+    --mango-ink: #ffd68a;
+    --chili: #ff9583;
+    --chili-soft: #3b1d18;
   }
 }
-
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-leaf: var(--leaf);
+  --color-leaf-ink: var(--leaf-ink);
+  --color-leaf-soft: var(--leaf-soft);
+  --color-mango: var(--mango);
+  --color-mango-soft: var(--mango-soft);
+  --color-mango-ink: var(--mango-ink);
+  --color-chili: var(--chili);
+  --color-chili-soft: var(--chili-soft);
+  --font-sans: var(--font-body);
+  --font-display: var(--font-head);
+  --font-mono: var(--font-ticket);
+}
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body), system-ui, sans-serif;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: 2px solid var(--leaf);
+  outline-offset: 2px;
+}
+
+/* The cart is printed like a kitchen order ticket, torn along the bottom. */
+.ticket {
+  --tooth: 7px;
+  background: var(--surface);
+  padding-bottom: calc(var(--tooth) + 1.25rem);
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / calc(2 * var(--tooth)) 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

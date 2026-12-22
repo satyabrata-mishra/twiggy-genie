@@ -52,7 +52,7 @@ export function buildMcpServer(actor: Actor): McpServer {
     {
       title: "Search restaurants",
       description:
-        "Find open restaurants in the user's city with dishes that fit their diet and allergies. Filters: dish/cuisine words, price per dish, rating, delivery ETA, spice. Each result includes its top matching dishes (with dish_id) so you often can skip get_menu.",
+        "Find open restaurants in the user's city with dishes that fit their diet and allergies. Filters: dish/cuisine words, price per dish, rating, delivery ETA, spice. Each result includes its top matching dishes (with dish_id) so you often can skip get_menu. If nothing matches, closest_options holds the nearest safe alternatives.",
       inputSchema: S.searchInput,
       outputSchema: S.searchOutput,
       annotations: { readOnlyHint: true, openWorldHint: false },

@@ -10,7 +10,7 @@ Twiggy Genie has three parts, all in one Next.js app:
 
 Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) plus the commerce layer (`src/lib/commerce`). They cover diet, allergens, the ₹2,000 re-confirmation, confirmation ids and untrusted restaurant text. Every client goes through them, including Claude Desktop, Cursor, MCP Inspector and Genie. None of them can be prompted around these rules.
 
-> Status: **Day 2.** The Commerce API and all 8 MCP tools work end to end and are tested with the MCP Inspector. Genie and evals come next.
+> Status: **Day 3.** The Commerce API, all 8 MCP tools, and the Genie chat app work end to end. Evals come next.
 
 ## Quick start (local, no database needed)
 
@@ -18,8 +18,10 @@ Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) p
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 51 tests: kernel, auth, commerce, MCP end-to-end
+npm test           # 84 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate
 ```
+
+The chat needs `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
 
 If `DATABASE_URL` is unset, the app uses **embedded PGlite**, which is real Postgres in WASM, stored in `./.pglite`. In production, set `DATABASE_URL` to a Neon pooled URL. Migrations and the catalogue seed run automatically on the first request. See `.env.example` for the other settings.
 
@@ -73,7 +75,7 @@ npx @modelcontextprotocol/inspector --cli http://localhost:3000/mcp --transport 
 
 | Tool | What it does |
 |---|---|
-| `search_restaurants` | Searches open restaurants in the user's city. Filters: dish/cuisine words, price per dish, rating, ETA, spice. Returns only dishes safe for the user, plus `hidden_for_safety` explaining what was removed. |
+| `search_restaurants` | Searches open restaurants in the user's city. Filters: dish/cuisine words, price per dish, rating, ETA, spice. Returns only dishes safe for the user, plus `hidden_for_safety` explaining what was removed. If nothing matches, `closest_options` holds the nearest safe dishes and the reason. |
 | `get_menu` | Returns a restaurant's safe dishes with price, spice, allergens and ETA. |
 | `add_to_cart` | Adds a dish (`mode:"add"`), sets an exact quantity (`mode:"set"`, e.g. "make it two"), or removes one (`set`, quantity 0). Refuses diet and allergen violations and closed restaurants. A cart holds one restaurant at a time. |
 | `view_cart` | Returns items, total, ETA, and warnings for over budget, above ₹2,000 or a closed restaurant. |
@@ -85,6 +87,34 @@ npx @modelcontextprotocol/inspector --cli http://localhost:3000/mcp --transport 
 Every tool has typed input and output schemas. Errors come back as `isError` results with a stable code, `{"error":{"code","message",...}}`. The codes are:
 
 `ALLERGEN_CONFLICT` · `DIET_CONFLICT` · `RESTAURANT_CLOSED` · `CART_RESTAURANT_CONFLICT` · `CART_EMPTY` · `CONFIRMATION_REQUIRED` · `CONFIRMATION_INVALID` · `CONFIRMATION_EXPIRED` · `CONFIRMATION_USED` · `CART_CHANGED` · `HIGH_VALUE_ACK_REQUIRED` · `OVER_BUDGET_ACK_REQUIRED` · `CANNOT_CANCEL` · `NOT_FOUND` · `INVALID_INPUT`
+
+## Genie (the chat agent)
+
+`POST /api/chat` streams the reply and every tool call. It uses the AI SDK with `openai/gpt-oss-120b` on Groq; set `GENIE_MODEL` to change the model. Genie connects to the same MCP server as external clients, in process, so there is no second copy of any tool. The code is in `src/lib/genie`.
+
+- **Ask or act:** if the request names something orderable, Genie searches, fills the cart and shows a preview in one turn. It asks one question only when there is nothing to go on ("something nice") or the choice belongs to the user.
+- **Order gate (`gate.ts`):** `place_order` runs only if the user said yes *after* the latest preview. Above ₹2,000 or over budget it needs a second yes. This is code, so the model can't skip it, and any acknowledgement flags the model sets are ignored.
+- **Automatic preview:** every cart change made by Genie is followed by `preview_order` in code. Left to the prompt, the model sometimes asked "shall I place it?" with no preview behind the question.
+- **Live cart in context:** the current cart goes into the instructions each turn, so "make it two" doesn't stack on an old item and edits made on screen are respected.
+
+Try scripted conversations against the real model (this uses your Groq quota):
+
+```bash
+PGLITE_DIR=:memory: npx tsx --env-file=.env.local scripts/genie-chat.ts hero   # or swap, vague, allergy, bulk, injection
+```
+
+## REST API
+
+All routes need the session cookie or `Authorization: Bearer <token>`.
+
+| Route | Purpose |
+|---|---|
+| `GET /api/restaurants` | Search, with the same filters as `search_restaurants` |
+| `GET /api/restaurants/:id/menu` | Safe menu |
+| `GET` / `POST /api/cart` | View or change the cart |
+| `POST /api/orders/preview` | Preview and get a confirmation id |
+| `GET` / `POST /api/orders` | List orders, or place one |
+| `GET /api/orders/:id`, `POST /api/orders/:id/cancel` | Track or cancel |
 
 ## Key rules (all enforced in code)
 
@@ -121,12 +151,15 @@ These are public demo accounts, created by `npm run db:setup`.
 
 | ID | Feature | Status |
 |---|---|---|
-| M1 | Auth and profile | ✅ API (UI on Day 3) |
+| M1 | Auth and profile | ✅ |
 | M2 | Commerce API: filters, ETA, lifecycle simulator, closed-restaurant rules | ✅ |
 | M3 | MCP server: 8 tools, typed schemas, per-user auth, confirmation flow; verified with MCP Inspector | ✅ |
-| M4 | Genie agent | ⏳ Day 3 |
-| M5 | Guardrails in code | ✅ server side (Genie's confirmation gate on Day 3) |
+| M4 | Genie agent: multi-turn edits, one clarifying question, cart preview, waits for yes | ✅ |
+| M5 | Guardrails in code | ✅ |
 | M6 | Evals | ⏳ Day 4 |
+| G1 | Streaming replies with a readable tool trace | ✅ |
+| G2 | Preference memory ("your usual") | ⏳ Day 4 |
+| G3 | Live order tracking | Partial: the order card polls every 3 s. Push into the chat comes on Day 4 |
 
 ## AI usage log
 

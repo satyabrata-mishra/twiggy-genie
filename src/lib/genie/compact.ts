@@ -1,0 +1,92 @@
+/**
+ * What the MODEL sees from each tool (the UI and trace keep the full result).
+ * Everything returned by search/menu is already safe for the user, so per-dish
+ * allergen lists and safety receipts are redundant for the model — dropping them
+ * cuts tokens ~4×, which matters for latency, cost and rate limits.
+ */
+type Obj = Record<string, unknown>;
+type Dish = { dish_id: string; name: string; price: number; spice_level: number; eta_minutes: number; rating: number; veg_type: string };
+
+const dish = (d: Dish) => ({ id: d.dish_id, name: d.name, price: d.price, spice: d.spice_level, eta: d.eta_minutes, rating: d.rating, type: d.veg_type });
+
+const restaurant = (r: Obj) => ({
+  id: r.restaurant_id,
+  name: r.name,
+  cuisine: r.cuisine,
+  rating: r.rating,
+  fastest_eta: r.fastest_eta_minutes,
+  about_untrusted: r.untrusted_description,
+  dishes: (r.top_dishes as Dish[]).map(dish),
+});
+
+export function compactForModel(tool: string, out: unknown): unknown {
+  if (!out || typeof out !== "object") return out;
+  const o = out as Obj;
+  if ("error" in o) return o; // errors are short and the code matters
+
+  switch (tool) {
+    case "search_restaurants": {
+      const rs = (o.restaurants as Obj[]) ?? [];
+      const closest = o.closest_options as { reason: string; restaurants: Obj[] } | undefined;
+      const hidden = o.hidden_for_safety as { count: number; examples: { dish: string; reasons: string[] }[] };
+      return {
+        restaurants: rs.map(restaurant),
+        ...(closest ? { closest_options: { reason: closest.reason, restaurants: closest.restaurants.map(restaurant) } } : {}),
+        ...(hidden?.count ? { hidden_for_safety: hidden.count, e_g: hidden.examples.slice(0, 2).map((e) => `${e.dish}: ${e.reasons[0]}`) } : {}),
+        ...(o.closed_restaurants_skipped ? { closed_skipped: o.closed_restaurants_skipped } : {}),
+      };
+    }
+    case "get_menu": {
+      const r = o.restaurant as Obj;
+      const hidden = o.hidden_for_safety as { count: number };
+      return {
+        restaurant: { id: r.restaurant_id, name: r.name, is_open: r.is_open, travel_minutes: r.travel_minutes, about_untrusted: r.untrusted_description },
+        dishes: (o.dishes as Dish[]).map(dish),
+        ...(hidden?.count ? { hidden_for_safety: hidden.count } : {}),
+      };
+    }
+    case "add_to_cart":
+      // Cart changes carry an automatic preview, which already lists items, total and ETA.
+      if (o.preview) {
+        const items = o.items as { dish_id: string; name: string; quantity: number }[];
+        return { cart: items.map((i) => ({ id: i.dish_id, name: i.name, qty: i.quantity })), preview: compactForModel("preview_order", o.preview) };
+      }
+    // falls through: empty cart
+    case "view_cart": {
+      const items = (o.items as { dish_id: string; name: string; quantity: number; line_total: number; spice_level: number }[]) ?? [];
+      return {
+        restaurant: (o.restaurant as Obj | null)?.name ?? null,
+        items: items.map((i) => ({ id: i.dish_id, name: i.name, qty: i.quantity, line_total: i.line_total, spice: i.spice_level })),
+        total: o.total,
+        eta: o.eta_minutes,
+        ...(o.warnings && (o.warnings as string[]).length ? { warnings: o.warnings } : {}),
+      };
+    }
+    case "preview_order":
+      return {
+        confirmation_id: o.confirmation_id,
+        restaurant: (o.restaurant as Obj).name,
+        items: (o.items as { name: string; quantity: number; line_total: number }[]).map((i) => `${i.name} × ${i.quantity} = ₹${i.line_total}`),
+        total: o.total,
+        eta_minutes: o.eta_minutes,
+        delivery_address: o.delivery_address,
+        high_value: o.high_value,
+        over_budget: o.over_budget,
+        budget: o.budget,
+        instructions: o.instructions,
+      };
+    case "place_order":
+    case "track_order":
+    case "cancel_order":
+      return {
+        order_id: o.order_id,
+        status: o.status,
+        restaurant: (o.restaurant as Obj).name,
+        total: o.total,
+        eta_minutes: o.eta_minutes,
+        can_cancel: o.can_cancel,
+      };
+    default:
+      return o;
+  }
+}
