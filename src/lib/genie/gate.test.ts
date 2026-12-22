@@ -13,11 +13,11 @@ const preview = (over: Partial<Extract<GateEvent, { kind: "preview" }>> = {}): G
 const user = (text: string): GateEvent => ({ kind: "user", text });
 
 describe("isAffirmative", () => {
-  it.each(["yes", "Yes!", "yes please", "ok", "go ahead", "place it", "haan", "theek hai", "haan ji", "confirm"])(
+  it.each(["yes", "Yes!", "yes please", "ok", "go ahead", "place it", "haan", "theek hai", "haan ji", "confirm", "हाँ", "ठीक है।"])(
     "accepts %s",
     (t) => expect(isAffirmative(t)).toBe(true),
   );
-  it.each(["no", "yes but make it two", "ok change it to paneer", "wait", "nahi", "yes, cheaper please", "hmm", "", "add a lassi"])(
+  it.each(["no", "yes but make it two", "ok change it to paneer", "wait", "nahi", "yes, cheaper please", "hmm", "", "add a lassi", "नहीं", "हाँ लेकिन दो"])(
     "rejects %s",
     (t) => expect(isAffirmative(t)).toBe(false),
   );

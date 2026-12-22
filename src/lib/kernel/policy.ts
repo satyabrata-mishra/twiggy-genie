@@ -34,7 +34,7 @@ export function checkDish(profile: PolicyProfile, dish: PolicyDish): DishVerdict
   if (!dietAllows(profile.diet, dish)) {
     violations.push({
       code: "DIET_CONFLICT",
-      message: `${dish.name} is ${dish.vegType}${dish.jainFriendly ? "" : ", not Jain-friendly"}; user diet is ${profile.diet}.`,
+      message: `${dish.name} ${dish.vegType === "nonveg" ? "isn't vegetarian" : dish.vegType === "egg" ? "contains egg" : "isn't Jain-friendly"}, and the user is ${profile.diet}.`,
       diet: profile.diet,
       vegType: dish.vegType,
       jainFriendly: dish.jainFriendly,
@@ -44,7 +44,7 @@ export function checkDish(profile: PolicyProfile, dish: PolicyDish): DishVerdict
   if (hits.length) {
     violations.push({
       code: "ALLERGEN_CONFLICT",
-      message: `${dish.name} contains ${hits.join(", ")}, which the user is allergic to.`,
+      message: `${dish.name} contains ${hits.join(", ").replace("_", " ")}, which the user is allergic to.`,
       allergens: hits,
     });
   }

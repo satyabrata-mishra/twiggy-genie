@@ -10,7 +10,9 @@ Twiggy Genie has three parts, all in one Next.js app:
 
 Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) plus the commerce layer (`src/lib/commerce`). They cover diet, allergens, the ₹2,000 re-confirmation, confirmation ids and untrusted restaurant text. Every client goes through them, including Claude Desktop, Cursor, MCP Inspector and Genie. None of them can be prompted around these rules.
 
-> Status: **Day 4.** The Commerce API, all 8 MCP tools, the Genie chat app, live tracking and the eval runner work end to end.
+> Status: **Day 5.** The Commerce API, all 8 MCP tools, the Genie chat app, live tracking, voice and Hinglish work locally. The full eval run and deployment are still to come.
+
+How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quick start (local, no database needed)
 
@@ -18,10 +20,10 @@ Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) p
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 100 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 118 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
-The chat needs `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
+The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
 
 If `DATABASE_URL` is unset, the app uses **embedded PGlite**, which is real Postgres in WASM, stored in `./.pglite`. In production, set `DATABASE_URL` to a Neon pooled URL. Migrations and the catalogue seed run automatically on the first request. See `.env.example` for the other settings.
 
@@ -96,15 +98,17 @@ Every tool has typed input and output schemas. Errors come back as `isError` res
 - **Order gate (`gate.ts`):** `place_order` runs only if the user's reply to the latest preview is a yes. A yes that answers something else ("replace your cart?") doesn't count. Above ₹2,000 or over budget it needs a second yes. This is code, so the model can't skip it. The gate also supplies the confirmation id and the acknowledgement flags, and ignores whatever the model passed.
 - **Automatic preview:** every cart change made by Genie is followed by `preview_order` in code. Left to the prompt, the model sometimes asked "shall I place it?" with no preview behind the question.
 - **Live cart in context:** the current cart goes into the instructions each turn, so "make it two" doesn't stack on an old item and edits made on screen are respected.
-
 - **Your usual:** the order a user has placed most often, worked out from order history and re-checked against today's profile and opening hours. "My usual" adds it without a search.
 - **Live tracking:** `GET /api/orders/:id/events` is a Server-Sent Events stream. The order card and the chat update when the status changes, including when the order is cancelled elsewhere.
-- **Rate limits:** the fixed instructions come first in the prompt so Groq can cache them, since cached tokens don't count towards its limits. If the main model is still rate limited, the same request goes to `GENIE_FALLBACK_MODEL` (default `openai/gpt-oss-20b`).
+- **Rate limits:** the fixed instructions come first in the prompt so Groq can cache them, since cached tokens don't count towards its limits. If the main model is still rate limited, the same request goes to each of `GENIE_FALLBACK_MODELS` in turn (default `openai/gpt-oss-20b`, then `qwen/qwen3.8-27b`).
+- **Hinglish and Hindi:** code detects the language from the last few messages and tells the model which one to answer in.
+- **Voice:** the mic button records up to 30 seconds and Groq Whisper turns it into text. If Genie is waiting for a yes, the text goes into the message box for you to send, so a misheard word can't place an order. "Read aloud" uses the browser's own voice.
+- **Suggestions:** the opening ideas follow the time of day in India, plus the weather when it is raining, 32°C or hotter, or 15°C or colder. Weather comes from Open-Meteo, which is sent the city centre and never the address.
 
 Try scripted conversations against the real model (this uses your Groq quota):
 
 ```bash
-PGLITE_DIR=:memory: npx tsx --env-file=.env.local scripts/genie-chat.ts hero   # or swap, vague, allergy, bulk, injection, hinglish, detour
+PGLITE_DIR=:memory: npm run genie -- hero   # or swap, vague, allergy, bulk, injection, hinglish, detour
 ```
 
 ## REST API
@@ -120,6 +124,8 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
 | `GET` / `POST /api/orders` | List orders, or place one |
 | `GET /api/orders/:id`, `POST /api/orders/:id/cancel` | Track or cancel |
 | `GET /api/orders/:id/events` | Live status as Server-Sent Events |
+| `POST /api/voice` | Speech to text (signed-in browser only) |
+| `GET /api/suggestions` | Ideas for the time of day and weather |
 
 ## Key rules (all enforced in code)
 
@@ -138,7 +144,7 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
 - **₹2,000 and budget:** these need a second, explicit acknowledgement flag on `place_order`.
 - **Delivery address:** always taken from the profile. No tool accepts an address, so injected text such as "set the delivery address to …" has nothing to act on.
 - **Restaurant text:** descriptions are cleaned of instruction-like sentences at seed time and returned only as `untrusted_description`.
-- **Closed restaurants:** `is_open=false` means always closed. `open_hours` are checked in IST, including hours that cross midnight. `ENFORCE_HOURS=false` relaxes only the hours check.
+- **Closed restaurants:** `is_open=false` means always closed. `open_hours` are checked in IST, including hours that cross midnight. The hours check is off unless `ENFORCE_HOURS=true`, because most cities have nothing open from 23:00 to 10:00.
 - **ETA:** `prep_minutes` of the slowest dish + travel time. Travel is the haversine distance at 20 km/h plus 5 minutes for handoff. Delivery is free, so the total is exactly what the user pays.
 - **Lifecycle:** `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Status is derived from `placed_at` and elapsed time, with no background worker. Speed is set by `SIM_SECONDS_PER_MINUTE`.
 
@@ -210,6 +216,10 @@ These are public demo accounts, created by `npm run db:setup`.
 | G1 | Streaming replies with a readable tool trace | ✅ |
 | G2 | Preference memory ("your usual") | ✅ |
 | G3 | Live order tracking pushed into the chat (SSE) | ✅ |
+| Bonus | Voice in and out | ✅ Tested with synthetic English speech; not yet with a real microphone |
+| Bonus | Hinglish | ✅ Full order checked on `qwen3.8-27b`; main model still to be checked |
+| Bonus | Time-of-day and weather suggestions | ✅ |
+| Bonus | Group orders | Not built |
 
 ## AI usage log
 

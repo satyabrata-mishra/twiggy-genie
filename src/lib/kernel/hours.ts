@@ -3,8 +3,8 @@
  *  - is_open=false in the dataset means closed, full stop.
  *  - Otherwise the restaurant must be inside open_hours (IST). Hours may cross
  *    midnight ("18:00-02:00").
- * ENFORCE_HOURS=false disables only the hours check (useful if evaluators run at
- * odd times); is_open=false is always enforced.
+ * The hours check is opt-in (ENFORCE_HOURS=true): between 23:00 and 10:00 most cities have
+ * nothing open, so a night-time visitor would find an empty app. is_open=false is always enforced.
  */
 
 function istMinutesOfDay(now: Date): number {
@@ -27,7 +27,7 @@ export function withinHours(openHours: string, now: Date = new Date()): boolean 
 }
 
 export function hoursEnforced(): boolean {
-  return process.env.ENFORCE_HOURS !== "false";
+  return process.env.ENFORCE_HOURS === "true";
 }
 
 export type OpenState = { open: boolean; reason?: "CLOSED_PERMANENTLY" | "OUTSIDE_HOURS" };
@@ -36,4 +36,15 @@ export function openState(r: { isOpen: boolean; openHours: string }, now: Date =
   if (!r.isOpen) return { open: false, reason: "CLOSED_PERMANENTLY" };
   if (hoursEnforced() && !withinHours(r.openHours, now)) return { open: false, reason: "OUTSIDE_HOURS" };
   return { open: true };
+}
+
+export type MealTime = "breakfast" | "lunch" | "evening snack" | "dinner" | "late night";
+
+export function mealTime(now: Date = new Date()): MealTime {
+  const h = Math.floor(istMinutesOfDay(now) / 60);
+  if (h >= 5 && h < 11) return "breakfast";
+  if (h >= 11 && h < 16) return "lunch";
+  if (h >= 16 && h < 19) return "evening snack";
+  if (h >= 19 && h < 23) return "dinner";
+  return "late night";
 }

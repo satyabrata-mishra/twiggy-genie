@@ -42,6 +42,8 @@ describe("query parsing", () => {
     expect(parseQuery("something spicy under 300, no peanuts, I'm vegetarian")).toEqual({ tokens: [], spiceMin: 4 });
     expect(parseQuery("paneer biryanis")).toEqual({ tokens: ["paneer", "biryani"] });
     expect(parseQuery("less spicy dosa").spiceMax).toBe(2);
+    expect(parseQuery("kuch halka khana hai, jaldi")).toEqual({ tokens: [], spiceMax: 2 });
+    expect(parseQuery("kam teekha paneer")).toEqual({ tokens: ["paneer"], spiceMax: 2 });
     expect(parseQuery("a light jain lunch")).toEqual({ tokens: [], spiceMax: 2 });
   });
 });

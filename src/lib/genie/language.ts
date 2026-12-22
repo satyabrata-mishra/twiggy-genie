@@ -1,0 +1,25 @@
+/**
+ * Which language to answer in, decided in code. Told only to "reply in the user's
+ * language", the models understood Hinglish but usually answered in English.
+ */
+export type Language = "English" | "Hinglish" | "Hindi";
+
+export const LANGUAGE_RULE: Record<Language, string> = {
+  English: "English.",
+  Hinglish: 'Hinglish: Hindi in Roman script mixed with everyday English words, for the whole reply including the final question (e.g. "Order kar doon?"). Keep dish names and numbers as they are.',
+  Hindi: 'Hindi in Devanagari script, for the whole reply including the final question (e.g. "ऑर्डर कर दूँ?"). Keep dish names and numbers as they are.',
+};
+
+// Common Hindi words that aren't English words. "do", "me", "main" and "hot" are left out on purpose.
+const HINGLISH =
+  /\b(kuch|kuchh|hai|hain|chahiye|khana|khaana|mujhe|mera|meri|haan|nahi|nahin|karo|kardo|kya|kahan|kitna|kitne|jaldi|halka|teekha|tikha|accha|acha|theek|thik|bhook|aur|wala|wali|sasta|bhej|bhejo|mangwa|mangao|chalo|bhai|yaar|liye)\b/i;
+
+export function replyLanguage(userMessages: string[]): Language {
+  // A bare "yes" or "ok" says nothing, so fall back to the message before it.
+  for (const text of userMessages.slice(-3).reverse()) {
+    if (/[\u0900-\u097F]/.test(text)) return "Hindi";
+    if (HINGLISH.test(text)) return "Hinglish";
+    if (text.trim().split(/\s+/).length > 3) return "English";
+  }
+  return "English";
+}

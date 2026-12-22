@@ -65,12 +65,15 @@ const STOPWORDS = new Set(
     "restaurant restaurants place good nice best that which is are can you it its quick fast minute minutes " +
     "min mins rs inr rupee rupees lunch dinner breakfast brunch snack snacks tonight today now office party " +
     "veg vegetarian nonveg non jain egg eggetarian vegan allergy allergic free kuch chahiye mujhe khana " +
-    "peanut nut nuts dairy gluten soy shellfish cheap"
+    "peanut nut nuts dairy gluten soy shellfish cheap filling evening late night rain rainy weather heat cold comfort this that have " +
+    // Hinglish
+    "hai hain ho ke ka ki ko liye aur bhi se wala wali do kar karo dena dijiye jaldi sasta acha accha bhook lagi thoda andar aaj"
   ).split(" "),
 );
 const NEGATIONS = new Set(["no", "not", "without", "avoid", "except", "nahi", "bina"]);
-const SPICY = new Set(["spicy", "hot", "teekha", "tikha", "fiery"]);
-const MILD = new Set(["mild", "bland", "light"]);
+const SPICY = new Set(["spicy", "hot", "teekha", "tikha", "fiery", "chatpata"]);
+const LESS = new Set(["less", "kam"]);
+const MILD = new Set(["mild", "bland", "light", "halka", "halki"]);
 
 export type ParsedQuery = { tokens: string[]; spiceMin?: number; spiceMax?: number };
 
@@ -80,7 +83,7 @@ export function parseQuery(q: string | undefined): ParsedQuery {
   const words = (q ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
-    if ((w === "less" || NEGATIONS.has(w)) && SPICY.has(words[i + 1] ?? "")) {
+    if ((LESS.has(w) || NEGATIONS.has(w)) && SPICY.has(words[i + 1] ?? "")) {
       out.spiceMax = 2; // "less spicy", "not spicy"
       i++;
       continue;

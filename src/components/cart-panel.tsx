@@ -23,6 +23,7 @@ const stepBtn = "size-8 rounded border border-line hover:border-leaf disabled:op
 
 type Props = {
   cart: CartView | null;
+  budget: number;
   order: OrderView | null;
   error: string | null;
   busy: boolean;
@@ -31,7 +32,7 @@ type Props = {
   onReview: () => void;
 };
 
-export function CartPanel({ cart, order, error, busy, onQuantity, onCancel, onReview }: Props) {
+export function CartPanel({ cart, budget, order, error, busy, onQuantity, onCancel, onReview }: Props) {
   return (
     <div className="space-y-5">
       {order && <OrderCard order={order} busy={busy} onCancel={onCancel} />}
@@ -50,7 +51,7 @@ export function CartPanel({ cart, order, error, busy, onQuantity, onCancel, onRe
                     <span className="tabular-nums">₹{i.line_total}</span>
                   </div>
                   <div className="mt-1.5 flex items-center justify-between gap-3">
-                    <span className="text-xs text-leaf">{i.safe_because.map((s) => s.replace("_", " ")).join(", ")}</span>
+                    <span className="text-xs text-muted">₹{i.unit_price} each</span>
                     <span className="flex shrink-0 items-center gap-2">
                       <button disabled={busy} aria-label={`One less ${i.name}`} className={stepBtn} onClick={() => onQuantity(i.dish_id, i.quantity - 1)}>
                         −
@@ -83,6 +84,7 @@ export function CartPanel({ cart, order, error, busy, onQuantity, onCancel, onRe
                 <dd className="tabular-nums">₹{cart.total}</dd>
               </div>
             </dl>
+            <SafetyReceipt cart={cart} budget={budget} />
             {cart.warnings.map((w) => (
               <p key={w} className="mt-3 rounded bg-mango-soft px-3 py-2 font-sans text-mango-ink">
                 {w.replace("the user's", "your").replace("the user must", "you must")}
@@ -103,6 +105,32 @@ export function CartPanel({ cart, order, error, busy, onQuantity, onCancel, onRe
           </p>
         )}
       </section>
+    </div>
+  );
+}
+
+/** What the server checked for this cart. Every line comes from its response, not from the chat model. */
+function SafetyReceipt({ cart, budget }: { cart: CartView; budget: number }) {
+  // A dish that breaks the profile has no reasons at all, so nothing is ticked for it.
+  const shared = cart.items[0].safe_because.filter((r) => cart.items.every((i) => i.safe_because.includes(r)));
+  const checks = [
+    ...shared.map((r) => ({ ok: true, label: r.replace("_", " ") })),
+    { ok: !!cart.restaurant?.is_open, label: cart.restaurant?.is_open ? "Restaurant is taking orders" : "Restaurant is closed" },
+    { ok: cart.total <= budget, label: `${cart.total <= budget ? "Within" : "Over"} your ₹${budget} budget` },
+  ];
+  return (
+    <div className="mt-4 border-t border-dashed border-line pt-4">
+      <h3 className="text-xs text-muted">Checked for you</h3>
+      <ul className="mt-1.5 space-y-1">
+        {checks.map((c) => (
+          <li key={c.label} className="flex gap-2">
+            <span aria-hidden className={c.ok ? "text-leaf" : "text-chili"}>
+              {c.ok ? "✓" : "!"}
+            </span>
+            <span className="first-letter:uppercase">{c.label}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

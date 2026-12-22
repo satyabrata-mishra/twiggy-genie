@@ -9,6 +9,8 @@ import { currentUser } from "@/lib/auth/session";
 import { usualFor, viewCart } from "@/lib/commerce";
 import { errorJson } from "@/lib/http";
 import { fallbackFetch, genieModel, genieProviderOptions, genieStopWhen, placeOnYes, gateEventsFromUIMessages } from "@/lib/genie/agent";
+import { userTexts } from "@/lib/genie/gate";
+import { replyLanguage } from "@/lib/genie/language";
 import { genieInstructions } from "@/lib/genie/prompt";
 import { connectGenieTools } from "@/lib/genie/tools";
 
@@ -39,7 +41,7 @@ export async function POST(req: Request) {
   const cart = await viewCart(actor);
   const result = streamText({
     model: genieModel(undefined, fallbackFetch),
-    instructions: genieInstructions(me.profile, cart, await usualFor(actor)),
+    instructions: genieInstructions(me.profile, cart, { usual: await usualFor(actor), language: replyLanguage(userTexts(events)) }),
     messages: await convertToModelMessages(messages, { tools: genie.tools, ignoreIncompleteToolCalls: true }),
     tools: genie.tools,
     stopWhen: genieStopWhen,
@@ -55,7 +57,10 @@ export async function POST(req: Request) {
   return createUIMessageStreamResponse({
     stream: toUIMessageStream({
       stream: result.stream,
-      onError: () => "Genie hit a snag talking to the model. Please try again.",
+      onError: (e) =>
+        /rate limit|too large/i.test(String(e))
+          ? "Genie has hit its model limit for the moment. Your cart is safe, so try again in a minute."
+          : "Genie couldn't finish that reply. Check your cart, then try again.",
     }),
   });
 }

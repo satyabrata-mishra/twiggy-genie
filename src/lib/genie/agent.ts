@@ -21,18 +21,23 @@ export function genieModel(modelId = GENIE_MODEL, fetchImpl?: typeof fetch) {
 }
 
 /**
- * Free-tier limits are per model. When the main model answers 429, send the same request
- * to a smaller one instead of making the user wait. Safety doesn't depend on the model:
- * the kernel, the confirmation id and the order gate are all code.
+ * Free-tier limits are per model. When a model answers 429 (or 413: request too big for
+ * its per-minute limit), send the same request to the next one instead of making the user
+ * wait. Safety doesn't depend on the model: the kernel, the confirmation id and the order
+ * gate are all code.
  */
-export const GENIE_FALLBACK_MODEL = process.env.GENIE_FALLBACK_MODEL ?? "openai/gpt-oss-20b";
+export const GENIE_FALLBACK_MODELS = (process.env.GENIE_FALLBACK_MODELS ?? "openai/gpt-oss-20b,qwen/qwen3.8-27b").split(",").map((m) => m.trim()).filter(Boolean);
 export const fallbackFetch: typeof fetch = async (input, init) => {
-  const res = await fetch(input, init);
-  if (res.status !== 429 || !GENIE_FALLBACK_MODEL || typeof init?.body !== "string") return res;
+  let res = await fetch(input, init);
+  if (typeof init?.body !== "string") return res;
   const body = JSON.parse(init.body);
-  if (body.model === GENIE_FALLBACK_MODEL) return res;
-  console.warn(`[genie] ${body.model} is rate limited, using ${GENIE_FALLBACK_MODEL}`);
-  return fetch(input, { ...init, body: JSON.stringify({ ...body, model: GENIE_FALLBACK_MODEL }) });
+  for (const model of GENIE_FALLBACK_MODELS) {
+    if (res.status !== 429 && res.status !== 413) break;
+    if (model === body.model) continue;
+    console.warn(`[genie] rate limited, trying ${model}`);
+    res = await fetch(input, { ...init, body: JSON.stringify({ ...body, model }) });
+  }
+  return res;
 };
 
 /**

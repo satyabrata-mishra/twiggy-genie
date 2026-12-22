@@ -30,7 +30,7 @@ export function compactForModel(tool: string, out: unknown): unknown {
       const closest = o.closest_options as { reason: string; restaurants: Obj[] } | undefined;
       const hidden = o.hidden_for_safety as { count: number; examples: { dish: string; reasons: string[] }[] };
       return {
-        restaurants: rs.map(restaurant),
+        restaurants: rs.slice(0, 6).map(restaurant), // whatever limit the model asked for
         ...(closest ? { closest_options: { reason: closest.reason, restaurants: closest.restaurants.map(restaurant) } } : {}),
         ...(hidden?.count ? { hidden_for_safety: hidden.count, e_g: hidden.examples.slice(0, 2).map((e) => `${e.dish}: ${e.reasons[0]}`) } : {}),
         ...(o.closed_restaurants_skipped ? { closed_skipped: o.closed_restaurants_skipped } : {}),

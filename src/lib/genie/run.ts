@@ -1,7 +1,8 @@
 import { generateText, type ModelMessage } from "ai";
 import { usualFor, viewCart, type Actor } from "@/lib/commerce";
 import { genieModel, genieProviderOptions, genieStopWhen, placeOnYes, GENIE_MODEL } from "./agent";
-import type { GateEvent } from "./gate";
+import { userTexts, type GateEvent } from "./gate";
+import { replyLanguage } from "./language";
 import { genieInstructions } from "./prompt";
 import { connectGenieTools, type ToolCallLog } from "./tools";
 
@@ -35,7 +36,7 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
   try {
     const res = await generateText({
       model: genieModel(modelId, fetchImpl),
-      instructions: genieInstructions(conv.actor.profile, cart, await usualFor(conv.actor)),
+      instructions: genieInstructions(conv.actor.profile, cart, { usual: await usualFor(conv.actor), language: replyLanguage(userTexts(conv.events)) }),
       messages: conv.history,
       tools: genie.tools,
       stopWhen: genieStopWhen,

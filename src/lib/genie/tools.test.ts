@@ -4,7 +4,7 @@ import type { UIMessage } from "ai";
 import dishes from "../../../data/dishes.json";
 import { createEvalUser, resolveToken } from "@/lib/auth/users";
 import { profileInputSchema } from "@/lib/auth/profile";
-import { fallbackFetch, GENIE_FALLBACK_MODEL, gateEventsFromUIMessages, placeOnYes, retryBadToolCall } from "./agent";
+import { fallbackFetch, GENIE_FALLBACK_MODELS, gateEventsFromUIMessages, placeOnYes, retryBadToolCall } from "./agent";
 import { compactForModel } from "./compact";
 import type { GateEvent } from "./gate";
 import { connectGenieTools, type GenieTools } from "./tools";
@@ -107,7 +107,7 @@ describe("agent helpers", () => {
     expect(res.status).toBe(200);
   });
 
-  it("retries a rate-limited call once, on the fallback model", async () => {
+  it("tries each fallback model in turn when rate limited", async () => {
     const seen: string[] = [];
     const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_u, init) => {
       seen.push(JSON.parse(init!.body as string).model);
@@ -115,7 +115,7 @@ describe("agent helpers", () => {
     });
     vi.spyOn(console, "warn").mockImplementation(() => {});
     await fallbackFetch("https://x.test", { method: "POST", body: JSON.stringify({ model: "main" }) });
-    expect(seen).toEqual(["main", GENIE_FALLBACK_MODEL]);
+    expect(seen).toEqual(["main", ...GENIE_FALLBACK_MODELS]);
     spy.mockRestore();
   });
 });

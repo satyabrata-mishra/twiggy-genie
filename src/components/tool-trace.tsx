@@ -68,9 +68,30 @@ export function ToolTrace({ part }: { part: ToolPart }) {
         <span className={`min-w-0 ${failed ? "text-chili" : ""}`}>{label}</span>
         <span className="ml-auto shrink-0 font-mono text-xs">{part.toolName}</span>
       </summary>
+      {done && <HiddenDishes output={part.output} />}
       <pre className="mt-1 mb-2 max-h-64 overflow-auto rounded-lg bg-bg p-3 font-mono text-xs whitespace-pre-wrap">
         {JSON.stringify({ input: part.input, output: part.output ?? part.errorText }, null, 2)}
       </pre>
     </details>
+  );
+}
+
+/** Why dishes were left out, in words, above the raw data. */
+function HiddenDishes({ output }: { output: unknown }) {
+  const hidden = (output as { hidden_for_safety?: { count: number; examples: { dish: string; restaurant?: string; reasons: string[] }[] } })?.hidden_for_safety;
+  if (!hidden?.count) return null;
+  return (
+    <div className="my-2 rounded-lg bg-leaf-soft px-3 py-2">
+      <p className="font-medium">Left out for your safety</p>
+      <ul className="mt-1 space-y-0.5">
+        {hidden.examples.map((e, i) => (
+          <li key={i}>
+            {e.dish}
+            {e.restaurant && `, ${e.restaurant}`}: {e.reasons.map((r) => r.replace(`${e.dish} `, "").replace("the user is", "you're")).join(" ")}
+          </li>
+        ))}
+        {hidden.count > hidden.examples.length && <li className="text-muted">and {hidden.count - hidden.examples.length} more</li>}
+      </ul>
+    </div>
   );
 }

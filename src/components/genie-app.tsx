@@ -12,8 +12,9 @@ import { ProfileDialog } from "./profile-dialog";
 import type { ProfileForm } from "./profile-fields";
 import { RichText } from "./rich-text";
 import { ToolTrace, type ToolPart } from "./tool-trace";
+import { speak, stopSpeaking, useDictation } from "./voice";
 
-const STARTERS = ["Something spicy under ₹300 in 30 minutes", "I want paneer tikka", "Kuch halka khana hai, jaldi", "Something nice"];
+type Suggestions = { ideas: string[]; weather: { reason: string; text: string } | null };
 
 const finishedTools = (m: UIMessage) => (m.parts as ToolPart[]).filter((p) => p.type === "dynamic-tool" && p.state === "output-available");
 
@@ -37,7 +38,7 @@ function awaitingYes(all: UIMessage[]): boolean {
   return !!(out?.confirmation_id ?? out?.preview?.confirmation_id) || !!out?.error?.code.startsWith("AWAITING");
 }
 
-export function GenieApp({ name, initialProfile }: { name: string; initialProfile: ProfileForm }) {
+export function GenieApp({ name, initialProfile, ideas }: { name: string; initialProfile: ProfileForm; ideas: string[] }) {
   const router = useRouter();
   const [profile, setProfile] = useState(initialProfile);
   const [editing, setEditing] = useState(false);
@@ -48,12 +49,21 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
   const [cartError, setCartError] = useState<string | null>(null);
   const [cartBusy, setCartBusy] = useState(false);
   const [input, setInput] = useState("");
+  const [suggestions, setSuggestions] = useState<Suggestions>({ ideas, weather: null });
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [aloud, setAloud] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
 
   const { messages, setMessages, sendMessage, status, error, regenerate, stop } = useChat({
     transport: new DefaultChatTransport({ api: "/api/chat" }),
   });
   const working = status === "submitted" || status === "streaming";
+
+  // Weather can take a moment, so the time-based ideas render first and this fills in.
+  useEffect(() => {
+    api<Suggestions>("/api/suggestions").then(setSuggestions, () => {});
+  }, [profile.city]);
 
   const refresh = useCallback(async () => {
     try {
@@ -105,8 +115,30 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [messages, status]);
 
+  // Read each finished reply once, only while "read aloud" is on.
+  const last = messages.at(-1);
+  const spokenId = useRef<string | null>(null);
+  useEffect(() => {
+    if (working || last?.role !== "assistant" || spokenId.current === last.id) return;
+    spokenId.current = last.id;
+    if (aloud) speak(last.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(". "));
+  }, [aloud, last, working]);
+  useEffect(() => () => void stopSpeaking(), []);
+
+  const needsYes = !working && awaitingYes(messages);
+  const dictation = useDictation((text) => {
+    setVoiceError(null);
+    // Speech never confirms an order by itself: a misheard "yes" must not buy food.
+    if (needsYes || working) {
+      setInput(text);
+      inputRef.current?.focus();
+    } else send(text);
+  }, setVoiceError);
+
   function send(text: string) {
     if (!text.trim() || working) return;
+    stopSpeaking();
+    setVoiceError(null);
     void sendMessage({ text: text.trim() });
     setInput("");
   }
@@ -141,6 +173,16 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
           ))}
         </ul>
         <div className="ml-auto flex gap-4 text-sm text-muted">
+          <button
+            aria-pressed={aloud}
+            onClick={() => {
+              if (aloud) stopSpeaking();
+              setAloud(!aloud);
+            }}
+            className={aloud ? "font-medium text-leaf" : "hover:text-ink"}
+          >
+            {aloud ? "Reading aloud" : "Read aloud"}
+          </button>
           <button onClick={() => setEditing(true)} className="hover:text-ink">
             Profile
           </button>
@@ -150,7 +192,7 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
         </div>
       </header>
 
-      <div className="grid flex-1 gap-6 pb-4 lg:min-h-0 lg:grid-cols-[1fr_22rem]">
+      <div className="grid flex-1 grid-cols-1 gap-6 pb-4 lg:min-h-0 lg:grid-cols-[1fr_22rem]">
         <main className="flex h-[75dvh] flex-col rounded-2xl border border-line bg-surface lg:h-auto lg:min-h-0">
           <div ref={logRef} className="flex-1 space-y-5 overflow-y-auto p-5" role="log" aria-label="Conversation with Genie">
             {messages.length === 0 && (
@@ -163,7 +205,12 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
                       {usual.times > 1 ? "My usual" : "Order again"}: {usual.items.map((i) => `${i.name}${i.quantity > 1 ? ` × ${i.quantity}` : ""}`).join(", ")}
                     </button>
                   )}
-                  {STARTERS.map((s) => (
+                  {suggestions.weather && (
+                    <button onClick={() => send(suggestions.weather!.text)} className="rounded-full border border-line px-4 py-2 text-left hover:border-leaf">
+                      <span className="text-muted">{suggestions.weather.reason}:</span> {suggestions.weather.text}
+                    </button>
+                  )}
+                  {suggestions.ideas.map((s) => (
                     <button key={s} onClick={() => send(s)} className="rounded-full border border-line px-4 py-2 text-left hover:border-leaf">
                       {s}
                     </button>
@@ -188,7 +235,7 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
             {status === "submitted" && <p className="animate-pulse text-sm text-muted">Genie is thinking…</p>}
             {error && (
               <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-chili-soft px-4 py-3 text-sm text-chili">
-                <span>Genie couldn&apos;t finish that reply. Check your cart, then try again.</span>
+                <span>{/^Genie /.test(error.message) ? error.message : "Genie couldn't finish that reply. Check your cart, then try again."}</span>
                 <button onClick={() => regenerate()} className="font-medium underline underline-offset-4">
                   Try again
                 </button>
@@ -197,7 +244,7 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
           </div>
 
           <div className="border-t border-line p-4">
-            {!working && awaitingYes(messages) && (
+            {needsYes && (
               <div className="mb-3 flex gap-2">
                 <button onClick={() => send("Yes, place it")} className="rounded-full bg-mango px-4 py-2 font-medium text-[#2b1b00]">
                   Yes, place it
@@ -207,6 +254,11 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
                 </button>
               </div>
             )}
+            {voiceError && (
+              <p role="alert" className="mb-3 rounded-lg bg-chili-soft px-3 py-2 text-sm text-chili">
+                {voiceError}
+              </p>
+            )}
             <form
               className="flex gap-2"
               onSubmit={(e) => {
@@ -214,10 +266,24 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
                 send(input);
               }}
             >
+              <button
+                type="button"
+                aria-label={dictation.state === "recording" ? "Stop recording" : "Speak to Genie"}
+                aria-pressed={dictation.state === "recording"}
+                disabled={dictation.state === "transcribing" || working}
+                onClick={() => {
+                  stopSpeaking();
+                  dictation.toggle();
+                }}
+                className={`grid size-12 shrink-0 place-items-center rounded-full border disabled:opacity-50 ${dictation.state === "recording" ? "animate-pulse border-chili bg-chili-soft text-chili" : "border-line hover:border-leaf"}`}
+              >
+                {dictation.state === "recording" ? <span className="size-3.5 rounded-sm bg-current" /> : <MicIcon />}
+              </button>
               <input
+                ref={inputRef}
                 aria-label="Message Genie"
                 className="min-w-0 flex-1 rounded-full border border-line bg-bg px-5 py-3 placeholder:text-muted"
-                placeholder="Spicy, under ₹300, in 30 minutes"
+                placeholder={dictation.state === "recording" ? "Listening. Tap the square when you're done" : dictation.state === "transcribing" ? "Writing down what you said…" : "Spicy, under ₹300, in 30 minutes"}
                 value={input}
                 maxLength={1000}
                 onChange={(e) => setInput(e.target.value)}
@@ -238,6 +304,7 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
         <aside className="lg:overflow-y-auto">
           <CartPanel
             cart={cart}
+            budget={profile.budget}
             order={order}
             error={cartError}
             busy={cartBusy || working}
@@ -259,5 +326,14 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
         />
       )}
     </div>
+  );
+}
+
+function MicIcon() {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+    </svg>
   );
 }

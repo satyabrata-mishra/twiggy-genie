@@ -39,9 +39,15 @@ const YES =
 const NOT_YES =
   /\b(no|not|don'?t|dont|wait|hold|stop|cancel|change|instead|but|swap|replace|remove|add|make it|cheaper|less|more|nahi|nahin|mat|ruko|badlo)\b/i;
 
+/** Speech-to-text may write Hindi in Devanagari. (\b doesn't work there, so match whole words.) */
+const HINDI_YES = /^(हाँ|हां|हा|जी|जी हाँ|जी हां|हाँ जी|हां जी|ठीक है|बिल्कुल|कर दो|ऑर्डर कर दो)$/;
+
+export const userTexts = (events: GateEvent[]) => events.flatMap((e) => (e.kind === "user" ? [e.text] : []));
+
 export function isAffirmative(text: string): boolean {
-  const t = text.trim().replace(/[!.,\s]+$/g, "");
+  const t = text.trim().replace(/[!.,।\s]+$/g, "");
   if (!t || t.length > 80) return false; // long messages are instructions, not a confirmation
+  if (HINDI_YES.test(t)) return true;
   return YES.test(t) && !NOT_YES.test(t);
 }
 

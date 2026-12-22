@@ -1,0 +1,130 @@
+# Architecture
+
+One Next.js app serves three things: a commerce API, an MCP server and the Genie chat app. They share one set of rules and one Postgres database.
+
+```mermaid
+flowchart TB
+  subgraph Clients
+    UI["Genie web app<br/>chat, voice, cart"]
+    EXT["Claude Desktop, Cursor,<br/>MCP Inspector, hidden tests"]
+  end
+
+  subgraph App["Next.js app"]
+    CHAT["POST /api/chat<br/>Genie agent loop"]
+    GATE["Order gate<br/>was that a yes to this cart?"]
+    REST["REST routes<br/>/api/cart, /api/orders, ..."]
+    MCP["MCP server, 8 tools<br/>POST /mcp"]
+    COM["Commerce layer<br/>search, cart, preview, orders"]
+    KER["Constraint Kernel<br/>diet, allergens, hours, injection, limits"]
+  end
+
+  LLM["Groq<br/>chat models, Whisper"]
+  DB[("Postgres<br/>Neon or PGlite")]
+
+  UI --> CHAT
+  UI --> REST
+  EXT -- "bearer token" --> MCP
+  CHAT <--> LLM
+  CHAT --> GATE -- "in-memory MCP" --> MCP
+  MCP --> COM
+  REST --> COM
+  COM --> KER
+  COM --> DB
+```
+
+Two smaller routes are left out: `/api/voice` sends a recording to Groq Whisper and returns text, and `/api/suggestions` reads the weather for the user's city from Open-Meteo.
+
+## Where each rule lives
+
+The main idea is that the model proposes and code decides. A rule belongs in the lowest layer that has the facts to enforce it, so every client above that layer gets it.
+
+| Rule | Enforced in | Applies to |
+|---|---|---|
+| Diet and allergens | `kernel/policy.ts`, called by search, menu, cart, preview and order | Everyone |
+| Confirmation id: one use, 10 minutes, this user, this exact cart | `commerce/orders.ts` | Everyone |
+| Extra acknowledgement above ₹2,000 or over budget | `commerce/orders.ts` | Everyone |
+| Delivery address comes only from the profile | No tool has an address input | Everyone |
+| Instruction-like restaurant text removed | `kernel/injection.ts`, at seed time | Everyone |
+| The user really said yes to the latest preview, twice for large orders | `genie/gate.ts` | Genie |
+| Dishes from another city refused | `genie/tools.ts` (MCP clients get a warning in the cart) | Genie |
+| Tone, when to ask, how to summarise | `genie/prompt.ts` | Genie; quality, not safety |
+
+## Why the confirmation id lives in code
+
+A prompt saying "always confirm first" is a request. A model can forget it, or restaurant text can talk it out of it. So `place_order` needs something the model can't produce by itself:
+
+1. `preview_order` checks the cart again, then stores a random id with the user, a hash of the restaurant and items, the total and an expiry time.
+2. `place_order` looks the id up and refuses if it is unknown, someone else's, expired, used, or if the cart hash has changed since.
+3. The id is marked as used and the order is written in one transaction. The update only succeeds while `used_at` is null, so two calls at once create one order.
+
+This proves that a preview of this exact cart happened. It can't prove that a person agreed, because an external client could call both tools in a row. Genie closes that gap with the order gate, which reads the conversation and allows the call only after a yes to the latest preview. For other clients, that step depends on the client asking its user.
+
+## One Genie turn
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant G as Genie
+  participant M as Model
+  participant T as MCP tools
+  U->>G: something spicy under ₹300
+  G->>M: rules, profile, live cart, message
+  M->>T: search_restaurants
+  T-->>M: safe dishes, and what was hidden
+  M->>T: add_to_cart
+  Note over G,T: code previews the cart after every change
+  T-->>M: cart, preview, confirmation id
+  M-->>U: summary, "shall I place it?"
+  U->>G: yes
+  Note over G: gate checks the yes and supplies the id
+  G->>T: place_order
+  T-->>U: order placed, then live status
+```
+
+**Ask or act.** If the request names anything orderable (a dish, taste, price or time), Genie acts and shows a preview, which costs the user nothing to refuse. It asks one question when there is nothing to search for ("something nice") or the choice is the user's, such as replacing a cart from another restaurant.
+
+**Language.** Code detects English, Hinglish or Hindi from the last few messages and tells the model which to use. When the prompt only said "reply in the user's language", Hinglish requests were understood but answered in English.
+
+**Voice.** Speech becomes text and then follows the same path as typing. If Genie is waiting for a yes, the words go into the message box instead of being sent, so a misheard "yes" can't buy food. Replies are read out by the browser's own voice.
+
+## Data model
+
+```mermaid
+erDiagram
+  users ||--|| profiles : has
+  users ||--o{ auth_tokens : "signs in with"
+  users ||--o| carts : has
+  carts ||--o{ cart_items : contains
+  restaurants ||--o{ dishes : serves
+  dishes ||--o{ cart_items : "added as"
+  users ||--o{ order_previews : requests
+  order_previews ||--o| orders : "becomes at most one"
+  users ||--o{ orders : places
+```
+
+- `auth_tokens` covers browser sessions and MCP tokens. Only SHA-256 hashes are stored.
+- `restaurants` keeps the original description and a cleaned one. Only the cleaned one is ever returned.
+- `order_previews.id` is the confirmation id. `orders.preview_id` is unique, so the database also blocks a second order from one preview.
+- `orders` copies the items, prices and address, so later changes don't rewrite history.
+- There is no status column. Status is worked out from `placed_at` and the time since, so nothing needs a background worker.
+
+## Trade-offs
+
+| Choice | Why | Cost |
+|---|---|---|
+| One app, not three services | One deploy, one rule set, no network hop between Genie and its tools | The parts can't scale separately |
+| Genie uses the MCP server in process | It uses the same tools as every other client, so they can't drift apart | Some protocol overhead per turn |
+| Stateless MCP | Works on serverless without sticky sessions | No server-initiated messages over MCP |
+| Status derived from time | No worker or cron, and it survives restarts | Real kitchens would need real events |
+| Live tracking by SSE, with the server checking the database | Simple, reconnects by itself | One open request per viewer |
+| Unsafe dishes are hidden, with the reason | The model can't offer what it never sees | "Where's the paneer?" needs the explanation we return |
+| Allergens matched by tag and by dish name | Catches an untagged "Prawn Curry" | Can hide a dish that is actually safe |
+| Opening hours off by default | Most cities have nothing open from 23:00 to 10:00, so a night visitor would see an empty app. `is_open=false` always applies | Late-night orders succeed at places whose posted hours say closed |
+| Free Groq tier with fallback models | No cost, and a limit on one model doesn't stop the chat | Reply quality can vary; safety doesn't, since it is in code |
+
+## Known limits
+
+- The chat history comes from the browser, so someone could forge a "yes" in their own session. They would still need a real confirmation id for their own cart, and diet and allergen rules still apply.
+- Injection cleaning uses patterns. It catches all 8 planted descriptions in the dataset, but new wording could get through. The model would then read it, but still couldn't change the address, skip the confirmation or add an unsafe dish.
+- There is no rate limiting of our own on sign-up, the token endpoint or the chat.
+- Payments, group orders and an admin view were left out to keep the ordering path solid.
