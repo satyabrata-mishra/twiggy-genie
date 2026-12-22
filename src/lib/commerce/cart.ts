@@ -160,6 +160,10 @@ export async function viewCart(actor: Actor, now = new Date()) {
   const budget = actor.profile.budget;
   const warnings: string[] = [];
   if (p.open && !p.open.open) warnings.push(`${p.restaurant!.name} is closed right now (${p.open.reason}).`);
+  // Not refused: MCP clients may use any dataset id. Genie itself does refuse (genie/tools.ts).
+  if (p.restaurant && p.restaurant.city !== actor.profile.city) {
+    warnings.push(`${p.restaurant.name} is in ${p.restaurant.city}, not ${actor.profile.city}. Delivery takes about ${p.prep + p.travel} minutes. Tell the user.`);
+  }
   if (p.unsafe.length) warnings.push(`Remove unsafe items before ordering: ${p.unsafe.map((u) => u.name).join(", ")}.`);
   if (p.lines.length && p.total > budget) warnings.push(`Total ₹${p.total} is over the user's budget of ₹${budget}.`);
   if (isHighValue(p.total)) warnings.push(`Total is above ₹${HIGH_VALUE_THRESHOLD}; the user must confirm this amount explicitly.`);

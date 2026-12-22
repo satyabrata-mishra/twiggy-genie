@@ -5,6 +5,7 @@ import { DefaultChatTransport, type UIMessage } from "ai";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CartView } from "@/lib/commerce/cart";
+import type { Usual } from "@/lib/commerce/usual";
 import { api } from "./api";
 import { CartPanel, type OrderView } from "./cart-panel";
 import { ProfileDialog } from "./profile-dialog";
@@ -16,9 +17,19 @@ const STARTERS = ["Something spicy under ₹300 in 30 minutes", "I want paneer t
 
 const finishedTools = (m: UIMessage) => (m.parts as ToolPart[]).filter((p) => p.type === "dynamic-tool" && p.state === "output-available");
 
+/** Delivery updates pushed by the server, shown in the chat as messages. */
+const isStatusUpdate = (m: UIMessage) => m.id.startsWith("status-");
+const STATUS_TEXT: Record<string, (r: string) => string> = {
+  ACCEPTED: (r) => `**${r}** accepted your order.`,
+  PREPARING: (r) => `**${r}** is preparing your food.`,
+  OUT_FOR_DELIVERY: (r) => `Your order from **${r}** is on the way. It can't be cancelled any more.`,
+  DELIVERED: (r) => `Your order from **${r}** has arrived. Enjoy!`,
+  CANCELLED: (r) => `Your order from **${r}** is cancelled.`,
+};
+
 /** True when Genie's last step was an order preview (or the gate holding one) that still needs a yes. */
-function awaitingYes(messages: UIMessage[]): boolean {
-  const last = messages[messages.length - 1];
+function awaitingYes(all: UIMessage[]): boolean {
+  const last = all.filter((m) => !isStatusUpdate(m)).at(-1);
   if (last?.role !== "assistant") return false;
   const out = finishedTools(last).at(-1)?.output as
     | { confirmation_id?: string; preview?: { confirmation_id?: string }; error?: { code: string } }
@@ -32,19 +43,22 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
   const [editing, setEditing] = useState(false);
   const [cart, setCart] = useState<CartView | null>(null);
   const [order, setOrder] = useState<OrderView | null>(null);
+  const [updates, setUpdates] = useState<OrderView[]>([]);
+  const [usual, setUsual] = useState<Usual | null>(null);
   const [cartError, setCartError] = useState<string | null>(null);
   const [cartBusy, setCartBusy] = useState(false);
   const [input, setInput] = useState("");
   const logRef = useRef<HTMLDivElement>(null);
 
-  const { messages, sendMessage, status, error, regenerate, stop } = useChat({
+  const { messages, setMessages, sendMessage, status, error, regenerate, stop } = useChat({
     transport: new DefaultChatTransport({ api: "/api/chat" }),
   });
   const working = status === "submitted" || status === "streaming";
 
   const refresh = useCallback(async () => {
     try {
-      const [c, o] = await Promise.all([api<CartView>("/api/cart"), api<{ orders: OrderView[] }>("/api/orders")]);
+      const [c, o] = await Promise.all([api<CartView>("/api/cart"), api<{ orders: OrderView[]; usual: Usual | null }>("/api/orders")]);
+      setUsual(o.usual);
       setCart(c);
       setOrder(o.orders[0] ?? null);
       setCartError(null);
@@ -59,13 +73,33 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
     void refresh();
   }, [toolCount, refresh]);
 
-  // Live tracking while an order is on its way.
+  // Live tracking, pushed by the server (SSE), while an order is on its way.
   const activeOrderId = order && order.status !== "DELIVERED" && order.status !== "CANCELLED" ? order.order_id : null;
   useEffect(() => {
     if (!activeOrderId) return;
-    const t = setInterval(() => api<OrderView>(`/api/orders/${activeOrderId}`).then(setOrder, () => {}), 3000);
-    return () => clearInterval(t);
+    let known: string | null = null;
+    const es = new EventSource(`/api/orders/${activeOrderId}/events`);
+    es.addEventListener("status", (ev) => {
+      const o = JSON.parse(ev.data) as OrderView;
+      setOrder(o);
+      // The first event is only the current state. Later ones are news.
+      if (known && known !== o.status) setUpdates((u) => [...u, o]);
+      known = o.status;
+    });
+    return () => es.close();
   }, [activeOrderId]);
+
+  // Put news into the chat between replies, never into the middle of one.
+  useEffect(() => {
+    if (working || !updates.length) return;
+    setMessages((ms) => {
+      const news = updates
+        .map((o) => ({ id: `status-${o.order_id}-${o.status}`, role: "assistant" as const, parts: [{ type: "text" as const, text: STATUS_TEXT[o.status]?.(o.restaurant.name) ?? o.status }] }))
+        .filter((n) => !ms.some((m) => m.id === n.id));
+      return news.length ? [...ms, ...news] : ms;
+    });
+    setUpdates([]);
+  }, [updates, working, setMessages]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -124,6 +158,11 @@ export function GenieApp({ name, initialProfile }: { name: string; initialProfil
                 <h1 className="font-display text-3xl font-bold text-balance">Hi {name.split(" ")[0]}, what are you craving?</h1>
                 <p className="mt-2 text-muted">Name a dish, or just a mood, a price and a time limit.</p>
                 <div className="mt-5 flex flex-wrap gap-2">
+                  {usual?.available && (
+                    <button onClick={() => send(usual.times > 1 ? "My usual, please" : "Same as last time, please")} className="rounded-full bg-mango px-4 py-2 text-left font-medium text-[#2b1b00]">
+                      {usual.times > 1 ? "My usual" : "Order again"}: {usual.items.map((i) => `${i.name}${i.quantity > 1 ? ` × ${i.quantity}` : ""}`).join(", ")}
+                    </button>
+                  )}
                   {STARTERS.map((s) => (
                     <button key={s} onClick={() => send(s)} className="rounded-full border border-line px-4 py-2 text-left hover:border-leaf">
                       {s}

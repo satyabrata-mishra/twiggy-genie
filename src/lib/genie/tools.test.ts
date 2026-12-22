@@ -1,9 +1,10 @@
 /** Genie's tool layer without an LLM: auto-preview and the order gate over the real MCP server. */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { UIMessage } from "ai";
+import dishes from "../../../data/dishes.json";
 import { createEvalUser, resolveToken } from "@/lib/auth/users";
 import { profileInputSchema } from "@/lib/auth/profile";
-import { gateEventsFromUIMessages } from "./agent";
+import { fallbackFetch, GENIE_FALLBACK_MODEL, gateEventsFromUIMessages, placeOnYes, retryBadToolCall } from "./agent";
 import { compactForModel } from "./compact";
 import type { GateEvent } from "./gate";
 import { connectGenieTools, type GenieTools } from "./tools";
@@ -38,7 +39,8 @@ describe("genie tools", () => {
     expect(id).toMatch(/^cnf_/);
     expect((await exec(genie, "place_order", { confirmation_id: id })).error?.code).toBe("AWAITING_USER_CONFIRMATION");
     events.push({ kind: "user", text: "Yes, place it" });
-    expect((await exec(genie, "place_order", { confirmation_id: id })).status).toBe("PLACED");
+    // the model's id is irrelevant: the gate uses the one the user confirmed
+    expect((await exec(genie, "place_order", { confirmation_id: "conf_123456" })).status).toBe("PLACED");
     await genie.close();
   });
 
@@ -58,6 +60,22 @@ describe("genie tools", () => {
     await genie.close();
   });
 
+  it("refuses a dish from another city (a guessed id)", async () => {
+    const { genie } = await setup();
+    const pune = (dishes as { id: string; restaurant_id: string }[]).find((d) => d.restaurant_id === "R041")!; // Pune
+    expect((await exec(genie, "add_to_cart", { dish_id: pune.id })).error?.code).toBe("OUT_OF_AREA");
+    expect((await exec(genie, "add_to_cart", { dish_id: "D0001" })).item_count).toBe(1);
+    await genie.close();
+  });
+
+  it("treats null optional arguments as not given", async () => {
+    const { genie } = await setup();
+    const found = await exec(genie, "search_restaurants", { query: "dosa", cuisine: null, max_price: null, spice_min: null, sort: null });
+    expect(found.total_matches).toBeGreaterThan(0);
+    expect((await exec(genie, "add_to_cart", { dish_id: "D0001", quantity: null, mode: null })).item_count).toBe(1);
+    await genie.close();
+  });
+
   it("rebuilds the gate from chat history and shows the model a compact preview", async () => {
     const { genie } = await setup();
     const output = await exec(genie, "add_to_cart", { dish_id: "D0001" });
@@ -68,5 +86,36 @@ describe("genie tools", () => {
     expect(gateEventsFromUIMessages(messages).map((e) => e.kind)).toEqual(["user", "preview"]);
     expect(JSON.stringify(compactForModel("add_to_cart", output))).toContain(output.preview!.confirmation_id);
     await genie.close();
+  });
+});
+
+describe("agent helpers", () => {
+  const preview: GateEvent = { kind: "preview", confirmationId: "cnf_1", total: 300, highValue: false, overBudget: false, signature: "a" };
+  const yes: GateEvent = { kind: "user", text: "yes" };
+
+  it("goes straight to place_order only for a confirmed, non-empty cart, on the first step", () => {
+    expect(placeOnYes([preview, yes], 1)({ stepNumber: 0 })?.toolChoice.toolName).toBe("place_order");
+    expect(placeOnYes([preview, yes], 1)({ stepNumber: 1 })).toBeUndefined();
+    expect(placeOnYes([preview, yes], 0)({ stepNumber: 0 })).toBeUndefined(); // "ok" after the order went through
+    expect(placeOnYes([preview, { kind: "user", text: "make it two" }], 1)({ stepNumber: 0 })).toBeUndefined();
+    expect(placeOnYes([{ ...preview, highValue: true }, yes], 1)({ stepNumber: 0 })).toBeUndefined();
+  });
+
+  it("samples again once after a malformed tool call", async () => {
+    const replies = [new Response('{"error":{"code":"tool_use_failed"}}', { status: 400 }), new Response("{}", { status: 200 })];
+    const res = await retryBadToolCall(async () => replies.shift()!)("https://x.test");
+    expect(res.status).toBe(200);
+  });
+
+  it("retries a rate-limited call once, on the fallback model", async () => {
+    const seen: string[] = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_u, init) => {
+      seen.push(JSON.parse(init!.body as string).model);
+      return new Response("{}", { status: 429 });
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await fallbackFetch("https://x.test", { method: "POST", body: JSON.stringify({ model: "main" }) });
+    expect(seen).toEqual(["main", GENIE_FALLBACK_MODEL]);
+    spy.mockRestore();
   });
 });

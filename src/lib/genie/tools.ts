@@ -3,7 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 import { buildMcpServer } from "@/lib/mcp/server";
-import type { Actor } from "@/lib/commerce";
+import { getDish, getRestaurant, type Actor } from "@/lib/commerce";
 import { compactForModel } from "./compact";
 import { decidePlaceOrder, previewEvent, type GateEvent } from "./gate";
 
@@ -26,6 +26,31 @@ function parseToolError(text: string): { error: { code: string; message: string 
     if (parsed?.error?.code) return parsed;
   } catch {}
   return { error: { code: "INVALID_INPUT", message: text.slice(0, 300) } };
+}
+
+/** Search only returns the user's city, so a dish from elsewhere means the model guessed the id. */
+async function otherCity(actor: Actor, dishId: string): Promise<string | null> {
+  try {
+    const r = await getRestaurant((await getDish(dishId)).restaurantId);
+    return r.city === actor.profile.city ? null : `${r.name} in ${r.city}`;
+  } catch {
+    return null; // unknown id: the server answers NOT_FOUND
+  }
+}
+
+/** `anyOf: [{type: X}, {type: "null"}]` → `type: [X, "null"]`. Same meaning, fewer tokens per request. */
+function shortNullable(schema: JSONSchema7): JSONSchema7 {
+  const properties = Object.fromEntries(
+    Object.entries(schema.properties ?? {}).map(([k, v]) => {
+      const p = v as JSONSchema7;
+      const [value, nul] = (p.anyOf ?? []) as JSONSchema7[];
+      if (nul?.type !== "null" || typeof value?.type !== "string") return [k, v];
+      const { anyOf: _drop, ...rest } = p;
+      void _drop;
+      return [k, { ...value, ...rest, type: [value.type, "null"], ...(value.enum ? { enum: [...value.enum, null] } : {}) }];
+    }),
+  );
+  return { ...schema, properties } as JSONSchema7;
 }
 
 export async function connectGenieTools(actor: Actor, events: GateEvent[]): Promise<GenieTools> {
@@ -54,7 +79,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[]): Prom
   for (const t of mcpTools) {
     tools[t.name] = dynamicTool({
       description: t.description,
-      inputSchema: jsonSchema(t.inputSchema as JSONSchema7),
+      inputSchema: jsonSchema(shortNullable(t.inputSchema as JSONSchema7)),
       // The model gets a compact view; the UI/trace keep the full structured result.
       toModelOutput: ({ output }) => ({ type: "json", value: compactForModel(t.name, output) as never }),
       execute: async (input) => {
@@ -62,17 +87,26 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[]): Prom
 
         if (t.name === "place_order") {
           // ORDER GATE (code, not prompt): see gate.ts
-          const d = decidePlaceOrder(events, args.confirmation_id as string | undefined);
+          const d = decidePlaceOrder(events);
           if (!d.allowed) {
             calls.push({ name: t.name, input: args, ok: false, code: d.code, ms: 0 });
             return { error: { code: d.code, message: d.message } };
           }
-          // The model never sets the acknowledgements; the gate does, from the user's replies.
+          // The gate supplies the id the user confirmed and the acknowledgements. Whatever the
+          // model passed is ignored: it sometimes invents an id.
           return callMcp(t.name, {
             confirmation_id: d.confirmationId,
             acknowledge_high_value: d.acknowledgeHighValue,
             acknowledge_over_budget: d.acknowledgeOverBudget,
           });
+        }
+
+        if (t.name === "add_to_cart" && args.quantity !== 0) {
+          const elsewhere = await otherCity(actor, String(args.dish_id ?? ""));
+          if (elsewhere) {
+            calls.push({ name: t.name, input: args, ok: false, code: "OUT_OF_AREA", ms: 0 });
+            return { error: { code: "OUT_OF_AREA", message: `That dish is from ${elsewhere}, which doesn't deliver to ${actor.profile.city}. Search again and use a dish_id from the results.` } };
+          }
         }
 
         const out = await callMcp(t.name, args);

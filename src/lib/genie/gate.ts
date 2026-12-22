@@ -4,10 +4,10 @@
  * The model may *ask* to call place_order whenever it likes; this gate decides
  * whether that call is allowed, from the conversation itself:
  *
- *  1. There must be a preview_order result in the conversation, and the model must
- *     be placing exactly that confirmation_id (the latest preview).
- *  2. After that preview, the user must have replied with an explicit "yes"
- *     (and the latest user message must be that yes, not an edit like "make it two").
+ *  1. There must be a preview_order result in the conversation. The gate itself supplies
+ *     the latest preview's confirmation_id, so an id the model made up is never used.
+ *  2. The user's reply to that preview must be an explicit "yes". Any other message in
+ *     between (an edit, a question, a new idea) means the summary must be shown again.
  *  3. If the total is above ₹2,000 or above the user's budget, the user must have
  *     confirmed TWICE after the preview ("asks again"), so Genie has to restate
  *     the amount and get a second yes.
@@ -31,7 +31,7 @@ export type GateEvent =
 
 export type GateDecision =
   | { allowed: true; confirmationId: string; acknowledgeHighValue: boolean; acknowledgeOverBudget: boolean }
-  | { allowed: false; code: "NO_PREVIEW" | "STALE_CONFIRMATION_ID" | "AWAITING_USER_CONFIRMATION" | "AWAITING_SECOND_CONFIRMATION"; message: string };
+  | { allowed: false; code: "NO_PREVIEW" | "AWAITING_USER_CONFIRMATION" | "AWAITING_SECOND_CONFIRMATION"; message: string };
 
 const YES =
   /^(yes|yeah|yea|yep|yup|y|sure|ok|okay|k|confirm|confirmed|go ahead|go for it|place it|place the order|place order|order it|do it|please do|proceed|sounds good|perfect|correct|haan|han|haa|ha|ji|ji haan|haan ji|theek hai|thik hai|thik h|chalo|kar do|order kar do|bilkul|done)\b/i;
@@ -66,7 +66,7 @@ export function previewEvent(out: unknown): GateEvent | null {
   };
 }
 
-export function decidePlaceOrder(events: GateEvent[], requestedId: string | undefined): GateDecision {
+export function decidePlaceOrder(events: GateEvent[]): GateDecision {
   let previewIdx = -1;
   for (let i = events.length - 1; i >= 0; i--) {
     if (events[i].kind === "preview") {
@@ -79,37 +79,26 @@ export function decidePlaceOrder(events: GateEvent[], requestedId: string | unde
   }
   const preview = events[previewIdx] as Extract<GateEvent, { kind: "preview" }>;
 
-  // If the model re-previews the same cart, the user's yeses since the FIRST of
-  // those identical previews still count (otherwise "yes" could loop forever).
-  // Any preview with different contents resets the count.
-  let anchor = previewIdx;
-  const sameCartIds = new Set([preview.confirmationId]);
-  for (let i = previewIdx - 1; i >= 0; i--) {
+  // Walk back over the unbroken run of yeses and previews of this cart. A yes counts only
+  // inside that run: after "what about biryani?", a "yes" answers that question, not the
+  // old preview. Re-previewing the same cart keeps earlier yeses, so "yes" can't loop.
+  let runStart = -1; // the earliest preview in the run
+  for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
-    if (e.kind !== "preview") continue;
-    if (e.signature !== preview.signature) break;
-    anchor = i;
-    sameCartIds.add(e.confirmationId);
+    if (e.kind === "preview") {
+      if (e.signature !== preview.signature) break;
+      runStart = i;
+    } else if (!isAffirmative(e.text)) break;
   }
-  if (requestedId && !sameCartIds.has(requestedId)) {
-    return {
-      allowed: false,
-      code: "STALE_CONFIRMATION_ID",
-      message: `Use the latest confirmation_id (${preview.confirmationId}) — and only after the user confirmed it.`,
-    };
-  }
-
-  const after = events.slice(anchor + 1).filter((e): e is Extract<GateEvent, { kind: "user" }> => e.kind === "user");
-  const last = after[after.length - 1];
-  if (!last || !isAffirmative(last.text)) {
+  const yesCount = runStart < 0 ? 0 : events.slice(runStart + 1).filter((e) => e.kind === "user").length;
+  if (yesCount === 0) {
     return {
       allowed: false,
       code: "AWAITING_USER_CONFIRMATION",
-      message: "Show the order summary (items, total, ETA, address) and wait for the user to reply yes. Do not place the order in this turn.",
+      message: "Call preview_order if the summary isn't in your last message. Show it (items, total, ETA, address) and wait for the user to reply yes. Do not place the order in this turn.",
     };
   }
   const needsTwo = preview.highValue || preview.overBudget;
-  const yesCount = after.filter((e) => isAffirmative(e.text)).length;
   if (needsTwo && yesCount < 2) {
     const why = preview.highValue ? `above ₹2,000` : `over the user's budget`;
     return {
@@ -121,7 +110,6 @@ export function decidePlaceOrder(events: GateEvent[], requestedId: string | unde
   return {
     allowed: true,
     confirmationId: preview.confirmationId, // always the newest id for this cart
-
     acknowledgeHighValue: preview.highValue,
     acknowledgeOverBudget: preview.overBudget,
   };

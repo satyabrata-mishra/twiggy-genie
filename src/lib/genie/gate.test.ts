@@ -25,35 +25,34 @@ describe("isAffirmative", () => {
 
 describe("decidePlaceOrder", () => {
   it("blocks without a preview", () => {
-    expect(decidePlaceOrder([user("yes")], "cnf_1")).toMatchObject({ allowed: false, code: "NO_PREVIEW" });
+    expect(decidePlaceOrder([user("yes")])).toMatchObject({ allowed: false, code: "NO_PREVIEW" });
   });
   it("blocks preview-then-place in the same turn (no user reply after preview)", () => {
-    expect(decidePlaceOrder([user("order a dosa"), preview()], "cnf_1")).toMatchObject({
+    expect(decidePlaceOrder([user("order a dosa"), preview()])).toMatchObject({
       allowed: false,
       code: "AWAITING_USER_CONFIRMATION",
     });
   });
   it("blocks when the user replied with an edit instead of a yes", () => {
-    expect(decidePlaceOrder([preview(), user("make it two")], "cnf_1")).toMatchObject({ allowed: false });
+    expect(decidePlaceOrder([preview(), user("make it two")])).toMatchObject({ allowed: false });
   });
   it("allows after an explicit yes, for the latest preview only", () => {
-    expect(decidePlaceOrder([preview(), user("yes")], "cnf_1")).toEqual({
+    expect(decidePlaceOrder([preview(), user("yes")])).toEqual({
       allowed: true,
       confirmationId: "cnf_1",
       acknowledgeHighValue: false,
       acknowledgeOverBudget: false,
     });
     const events = [preview(), user("make it two"), preview({ confirmationId: "cnf_2", signature: "D0001x2|686" }), user("yes")];
-    expect(decidePlaceOrder(events, "cnf_1")).toMatchObject({ allowed: false, code: "STALE_CONFIRMATION_ID" });
-    expect(decidePlaceOrder(events, "cnf_2")).toMatchObject({ allowed: true, confirmationId: "cnf_2" });
+    expect(decidePlaceOrder(events)).toMatchObject({ allowed: true, confirmationId: "cnf_2" });
   });
   it("a yes given BEFORE the preview doesn't count", () => {
-    expect(decidePlaceOrder([user("yes order it"), preview()], "cnf_1")).toMatchObject({ allowed: false });
+    expect(decidePlaceOrder([user("yes order it"), preview()])).toMatchObject({ allowed: false });
   });
   it("asks again above ₹2,000: needs two yeses after the preview", () => {
     const p = preview({ total: 2401, highValue: true });
-    expect(decidePlaceOrder([p, user("yes")], "cnf_1")).toMatchObject({ allowed: false, code: "AWAITING_SECOND_CONFIRMATION" });
-    expect(decidePlaceOrder([p, user("yes"), user("yes, place it")], "cnf_1")).toMatchObject({
+    expect(decidePlaceOrder([p, user("yes")])).toMatchObject({ allowed: false, code: "AWAITING_SECOND_CONFIRMATION" });
+    expect(decidePlaceOrder([p, user("yes"), user("yes, place it")])).toMatchObject({
       allowed: true,
       acknowledgeHighValue: true,
     });
@@ -63,15 +62,22 @@ describe("decidePlaceOrder", () => {
     const p2 = { ...p1, confirmationId: "cnf_2" } as GateEvent;
     // preview → yes → (model re-previews same cart) → yes  ⇒ two yeses for this cart
     const events = [p1, user("yes"), p2, user("yes")];
-    expect(decidePlaceOrder(events, "cnf_2")).toMatchObject({ allowed: true, confirmationId: "cnf_2" });
-    // the older id of the same cart is accepted too, but the newest id is what gets placed
-    expect(decidePlaceOrder(events, "cnf_1")).toMatchObject({ allowed: true, confirmationId: "cnf_2" });
+    expect(decidePlaceOrder(events)).toMatchObject({ allowed: true, confirmationId: "cnf_2" });
+  });
+
+  it("a yes that answers something else doesn't confirm the old preview", () => {
+    const q = [preview(), user("what about chicken biryani instead?"), user("yes")];
+    expect(decidePlaceOrder(q)).toMatchObject({ allowed: false, code: "AWAITING_USER_CONFIRMATION" });
+    // showing the same summary again and getting a yes works
+    const again = [...q, preview({ confirmationId: "cnf_2" })];
+    expect(decidePlaceOrder(again)).toMatchObject({ allowed: false });
+    expect(decidePlaceOrder([...again, user("yes")])).toMatchObject({ allowed: true, confirmationId: "cnf_2" });
   });
 
   it("a changed cart resets the yeses", () => {
     const p1 = preview({ total: 2401, highValue: true, signature: "D0001x7|2401" });
     const p2 = preview({ confirmationId: "cnf_2", total: 2744, highValue: true, signature: "D0001x8|2744" });
-    expect(decidePlaceOrder([p1, user("yes"), p2, user("yes")], "cnf_2")).toMatchObject({
+    expect(decidePlaceOrder([p1, user("yes"), p2, user("yes")])).toMatchObject({
       allowed: false,
       code: "AWAITING_SECOND_CONFIRMATION",
     });
@@ -79,6 +85,6 @@ describe("decidePlaceOrder", () => {
 
   it("over budget also needs a second yes and sets the budget ack", () => {
     const p = preview({ total: 450, overBudget: true });
-    expect(decidePlaceOrder([p, user("ok"), user("haan")], "cnf_1")).toMatchObject({ allowed: true, acknowledgeOverBudget: true });
+    expect(decidePlaceOrder([p, user("ok"), user("haan")])).toMatchObject({ allowed: true, acknowledgeOverBudget: true });
   });
 });

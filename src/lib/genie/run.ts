@@ -1,6 +1,6 @@
 import { generateText, type ModelMessage } from "ai";
-import { viewCart, type Actor } from "@/lib/commerce";
-import { genieModel, genieProviderOptions, genieStopWhen, GENIE_MODEL } from "./agent";
+import { usualFor, viewCart, type Actor } from "@/lib/commerce";
+import { genieModel, genieProviderOptions, genieStopWhen, placeOnYes, GENIE_MODEL } from "./agent";
 import type { GateEvent } from "./gate";
 import { genieInstructions } from "./prompt";
 import { connectGenieTools, type ToolCallLog } from "./tools";
@@ -16,6 +16,8 @@ export type TurnResult = {
   toolCalls: ToolCallLog[];
   inputTokens: number;
   outputTokens: number;
+  /** Part of inputTokens served from Groq's prompt cache (half price, not rate limited). */
+  cachedTokens: number;
   ms: number;
   model: string;
 };
@@ -24,18 +26,20 @@ export function newConversation(actor: Actor): Conversation {
   return { actor, history: [], events: [] };
 }
 
-export async function runTurn(conv: Conversation, userText: string, modelId = GENIE_MODEL): Promise<TurnResult> {
+export async function runTurn(conv: Conversation, userText: string, modelId = GENIE_MODEL, fetchImpl?: typeof fetch): Promise<TurnResult> {
   conv.history.push({ role: "user", content: userText });
   conv.events.push({ kind: "user", text: userText });
   const genie = await connectGenieTools(conv.actor, conv.events);
   const t0 = Date.now();
+  const cart = await viewCart(conv.actor);
   try {
     const res = await generateText({
-      model: genieModel(modelId),
-      instructions: genieInstructions(conv.actor.profile, await viewCart(conv.actor)),
+      model: genieModel(modelId, fetchImpl),
+      instructions: genieInstructions(conv.actor.profile, cart, await usualFor(conv.actor)),
       messages: conv.history,
       tools: genie.tools,
       stopWhen: genieStopWhen,
+      prepareStep: placeOnYes(conv.events, cart.items.length),
       providerOptions: genieProviderOptions,
     });
     conv.history.push(...res.response.messages);
@@ -44,6 +48,7 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
       toolCalls: genie.calls,
       inputTokens: res.totalUsage.inputTokens ?? 0,
       outputTokens: res.totalUsage.outputTokens ?? 0,
+      cachedTokens: res.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0,
       ms: Date.now() - t0,
       model: modelId,
     };

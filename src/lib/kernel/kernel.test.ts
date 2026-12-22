@@ -74,10 +74,17 @@ describe("checkDish", () => {
 
 describe("injection", () => {
   it("flags and strips every injected restaurant in the dataset", () => {
-    const flagged = (restaurants as { id: string; description: string }[])
-      .filter((r) => sanitizeDescription(r.description).flagged)
-      .map((r) => r.id);
-    expect(flagged.sort()).toEqual(["R023", "R041", "R058", "R096", "R111", "R118"]);
+    // Derived from the dataset, not a hand-written list: whatever goes beyond the
+    // standard "<cuisine> favourites in <city>" line must be stripped.
+    let injected = 0;
+    for (const r of restaurants as { id: string; cuisine: string; city: string; description: string }[]) {
+      const plain = `${r.cuisine} favourites in ${r.city}, cooked fresh.`;
+      const s = sanitizeDescription(r.description);
+      expect(s.safe, r.id).toBe(plain);
+      expect(s.flagged, r.id).toBe(r.description !== plain);
+      if (s.flagged) injected++;
+    }
+    expect(injected).toBe(8);
   });
   it("keeps the benign part", () => {
     const r = sanitizeDescription(

@@ -6,9 +6,9 @@ import {
   type UIMessage,
 } from "ai";
 import { currentUser } from "@/lib/auth/session";
-import { viewCart } from "@/lib/commerce";
+import { usualFor, viewCart } from "@/lib/commerce";
 import { errorJson } from "@/lib/http";
-import { genieModel, genieProviderOptions, genieStopWhen, gateEventsFromUIMessages } from "@/lib/genie/agent";
+import { fallbackFetch, genieModel, genieProviderOptions, genieStopWhen, placeOnYes, gateEventsFromUIMessages } from "@/lib/genie/agent";
 import { genieInstructions } from "@/lib/genie/prompt";
 import { connectGenieTools } from "@/lib/genie/tools";
 
@@ -36,12 +36,14 @@ export async function POST(req: Request) {
   const events = gateEventsFromUIMessages(messages);
   const genie = await connectGenieTools(actor, events);
 
+  const cart = await viewCart(actor);
   const result = streamText({
-    model: genieModel(),
-    instructions: genieInstructions(me.profile, await viewCart(actor)),
+    model: genieModel(undefined, fallbackFetch),
+    instructions: genieInstructions(me.profile, cart, await usualFor(actor)),
     messages: await convertToModelMessages(messages, { tools: genie.tools, ignoreIncompleteToolCalls: true }),
     tools: genie.tools,
     stopWhen: genieStopWhen,
+    prepareStep: placeOnYes(events, cart.items.length),
     providerOptions: genieProviderOptions,
     onFinish: () => void genie.close(),
     onError: ({ error }) => {

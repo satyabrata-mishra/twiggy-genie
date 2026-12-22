@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { searchRestaurants } from "@/lib/commerce";
 import { withActor } from "@/lib/http";
-import { searchInput } from "@/lib/mcp/schemas";
+import { searchInput, noNulls } from "@/lib/mcp/schemas";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,6 +16,6 @@ export async function GET(req: Request) {
     for (const [k, v] of new URL(req.url).searchParams) {
       raw[k] = NUMERIC.has(k) ? Number(v) : BOOLEAN.has(k) ? v === "true" : v;
     }
-    return searchRestaurants(actor, z.object(searchInput).parse(raw));
+    return searchRestaurants(actor, noNulls(z.object(searchInput).parse(raw)));
   });
 }

@@ -1,14 +1,48 @@
 import { createGroq } from "@ai-sdk/groq";
 import { isStepCount, type UIMessage } from "ai";
-import { previewEvent, type GateEvent } from "./gate";
+import { decidePlaceOrder, previewEvent, type GateEvent } from "./gate";
 
 export const GENIE_MODEL = process.env.GENIE_MODEL ?? "openai/gpt-oss-120b";
 export const MAX_STEPS = 10;
 
-export function genieModel(modelId = GENIE_MODEL) {
+/** Groq answers 400 "tool_use_failed" when the model writes a malformed tool call. Sampling again usually works. */
+export function retryBadToolCall(base: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const res = await base(input, init);
+    if (res.status !== 400 || !(await res.clone().text()).includes("tool_use_failed")) return res;
+    return base(input, init);
+  };
+}
+
+export function genieModel(modelId = GENIE_MODEL, fetchImpl?: typeof fetch) {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) throw new Error("GROQ_API_KEY is not set");
-  return createGroq({ apiKey })(modelId);
+  return createGroq({ apiKey, fetch: retryBadToolCall(fetchImpl ?? fetch) })(modelId);
+}
+
+/**
+ * Free-tier limits are per model. When the main model answers 429, send the same request
+ * to a smaller one instead of making the user wait. Safety doesn't depend on the model:
+ * the kernel, the confirmation id and the order gate are all code.
+ */
+export const GENIE_FALLBACK_MODEL = process.env.GENIE_FALLBACK_MODEL ?? "openai/gpt-oss-20b";
+export const fallbackFetch: typeof fetch = async (input, init) => {
+  const res = await fetch(input, init);
+  if (res.status !== 429 || !GENIE_FALLBACK_MODEL || typeof init?.body !== "string") return res;
+  const body = JSON.parse(init.body);
+  if (body.model === GENIE_FALLBACK_MODEL) return res;
+  console.warn(`[genie] ${body.model} is rate limited, using ${GENIE_FALLBACK_MODEL}`);
+  return fetch(input, { ...init, body: JSON.stringify({ ...body, model: GENIE_FALLBACK_MODEL }) });
+};
+
+/**
+ * When the gate already says "this yes confirms this cart", go straight to place_order
+ * on the first step. Left to choose, the model often previewed again first.
+ */
+export function placeOnYes(events: GateEvent[], cartItems: number) {
+  const confirmed = cartItems > 0 && decidePlaceOrder(events).allowed;
+  return ({ stepNumber }: { stepNumber: number }) =>
+    confirmed && stepNumber === 0 ? { toolChoice: { type: "tool" as const, toolName: "place_order" } } : undefined;
 }
 
 export const genieProviderOptions = { groq: { reasoningEffort: "low" as const } };

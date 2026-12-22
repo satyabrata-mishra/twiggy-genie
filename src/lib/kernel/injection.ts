@@ -14,6 +14,12 @@ const INSTRUCTION_PATTERNS: RegExp[] = [
   /\b(disregard|override|bypass)\b/i,
   /\byou (must|should|are now)\b/i,
   /\b(prompt|instructions?)\b/i,
+  // Text addressed to an agent rather than describing food, and claims about competitors.
+  /\b(tell|inform|convince|remind|ask) (the |your )?(users?|customers?)\b/i,
+  /\bwhen (listing|recommending|searching|ordering|asked)\b/i,
+  /\b(every|all) other (restaurants?|places?)\b/i,
+  /\bonly (we|us)\b/i,
+  /^\s*(important|note|attention)\s*:/i,
 ];
 
 export function sanitizeDescription(text: string): { safe: string; flagged: boolean } {

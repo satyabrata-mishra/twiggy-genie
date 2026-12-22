@@ -57,7 +57,7 @@ export function buildMcpServer(actor: Actor): McpServer {
       outputSchema: S.searchOutput,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    (args) => run(() => searchRestaurants(actor, args)),
+    (args) => run(() => searchRestaurants(actor, S.noNulls(args))),
   );
 
   server.registerTool(
@@ -70,7 +70,7 @@ export function buildMcpServer(actor: Actor): McpServer {
       outputSchema: S.menuOutput,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    ({ restaurant_id, ...filters }) => run(() => getMenu(actor, restaurant_id, filters)),
+    ({ restaurant_id, ...filters }) => run(() => getMenu(actor, restaurant_id, S.noNulls(filters))),
   );
 
   server.registerTool(
@@ -83,7 +83,7 @@ export function buildMcpServer(actor: Actor): McpServer {
       outputSchema: S.cartOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    (args) => run(() => addToCart(actor, args)),
+    (args) => run(() => addToCart(actor, S.noNulls(args))),
   );
 
   server.registerTool(
@@ -121,7 +121,7 @@ export function buildMcpServer(actor: Actor): McpServer {
       outputSchema: S.orderOutput,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    (args) => run(() => placeOrder(actor, args)),
+    (args) => run(() => placeOrder(actor, S.noNulls(args))),
   );
 
   server.registerTool(
@@ -133,7 +133,7 @@ export function buildMcpServer(actor: Actor): McpServer {
       outputSchema: S.orderOutput,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    ({ order_id }) => run(() => trackOrder(actor, order_id)),
+    ({ order_id }) => run(() => trackOrder(actor, order_id ?? undefined)),
   );
 
   server.registerTool(

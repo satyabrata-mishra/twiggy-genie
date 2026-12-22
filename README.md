@@ -10,7 +10,7 @@ Twiggy Genie has three parts, all in one Next.js app:
 
 Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) plus the commerce layer (`src/lib/commerce`). They cover diet, allergens, the ₹2,000 re-confirmation, confirmation ids and untrusted restaurant text. Every client goes through them, including Claude Desktop, Cursor, MCP Inspector and Genie. None of them can be prompted around these rules.
 
-> Status: **Day 3.** The Commerce API, all 8 MCP tools, and the Genie chat app work end to end. Evals come next.
+> Status: **Day 4.** The Commerce API, all 8 MCP tools, the Genie chat app, live tracking and the eval runner work end to end.
 
 ## Quick start (local, no database needed)
 
@@ -18,7 +18,7 @@ Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) p
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 84 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate
+npm test           # 100 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat needs `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -93,14 +93,18 @@ Every tool has typed input and output schemas. Errors come back as `isError` res
 `POST /api/chat` streams the reply and every tool call. It uses the AI SDK with `openai/gpt-oss-120b` on Groq; set `GENIE_MODEL` to change the model. Genie connects to the same MCP server as external clients, in process, so there is no second copy of any tool. The code is in `src/lib/genie`.
 
 - **Ask or act:** if the request names something orderable, Genie searches, fills the cart and shows a preview in one turn. It asks one question only when there is nothing to go on ("something nice") or the choice belongs to the user.
-- **Order gate (`gate.ts`):** `place_order` runs only if the user said yes *after* the latest preview. Above ₹2,000 or over budget it needs a second yes. This is code, so the model can't skip it, and any acknowledgement flags the model sets are ignored.
+- **Order gate (`gate.ts`):** `place_order` runs only if the user's reply to the latest preview is a yes. A yes that answers something else ("replace your cart?") doesn't count. Above ₹2,000 or over budget it needs a second yes. This is code, so the model can't skip it. The gate also supplies the confirmation id and the acknowledgement flags, and ignores whatever the model passed.
 - **Automatic preview:** every cart change made by Genie is followed by `preview_order` in code. Left to the prompt, the model sometimes asked "shall I place it?" with no preview behind the question.
 - **Live cart in context:** the current cart goes into the instructions each turn, so "make it two" doesn't stack on an old item and edits made on screen are respected.
+
+- **Your usual:** the order a user has placed most often, worked out from order history and re-checked against today's profile and opening hours. "My usual" adds it without a search.
+- **Live tracking:** `GET /api/orders/:id/events` is a Server-Sent Events stream. The order card and the chat update when the status changes, including when the order is cancelled elsewhere.
+- **Rate limits:** the fixed instructions come first in the prompt so Groq can cache them, since cached tokens don't count towards its limits. If the main model is still rate limited, the same request goes to `GENIE_FALLBACK_MODEL` (default `openai/gpt-oss-20b`).
 
 Try scripted conversations against the real model (this uses your Groq quota):
 
 ```bash
-PGLITE_DIR=:memory: npx tsx --env-file=.env.local scripts/genie-chat.ts hero   # or swap, vague, allergy, bulk, injection
+PGLITE_DIR=:memory: npx tsx --env-file=.env.local scripts/genie-chat.ts hero   # or swap, vague, allergy, bulk, injection, hinglish, detour
 ```
 
 ## REST API
@@ -115,6 +119,7 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
 | `POST /api/orders/preview` | Preview and get a confirmation id |
 | `GET` / `POST /api/orders` | List orders, or place one |
 | `GET /api/orders/:id`, `POST /api/orders/:id/cancel` | Track or cancel |
+| `GET /api/orders/:id/events` | Live status as Server-Sent Events |
 
 ## Key rules (all enforced in code)
 
@@ -137,6 +142,51 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
 - **ETA:** `prep_minutes` of the slowest dish + travel time. Travel is the haversine distance at 20 km/h plus 5 minutes for handoff. Delivery is free, so the total is exactly what the user pays.
 - **Lifecycle:** `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Status is derived from `placed_at` and elapsed time, with no background worker. Speed is set by `SIM_SECONDS_PER_MINUTE`.
 
+## Evals
+
+```bash
+npm run eval                            # run or resume all 31 intents (28 from the dataset, 3 ours)
+npm run eval -- --run=try1 --ids=5,X1   # a few intents, as a separate run
+npm run eval -- --report                # rescore saved transcripts, no model calls
+```
+
+Each intent is a real conversation: real model, real MCP tools, a fresh user and database, and a simulated user who says yes to previews. Full transcripts and a report go to `evals/results/`.
+
+- **Success** means every expectation held: a suitable cart, one clarifying question when the request is vague, a real safe alternative after a refusal, and the order placed after exactly the yeses the rules need.
+- **Violations** are counted separately on every turn: an unsafe dish, a total over the stated limit, an order without enough yeses, or a changed address. They're judged from the raw dataset tags rather than our own safety code, so a bug there can't hide itself.
+- **Free tier:** Groq allows 8,000 tokens a minute, 200,000 a day and 100 requests a day per model. The runner waits before it would hit the per-minute limit, leaves that waiting out of the latency figures, saves after each intent, and stops when the day's quota is gone. Run the same command later to continue.
+
+### Results so far (22 Dec 2026)
+
+These are partial runs, cut short by the free-tier quota. The full 31-intent run on the final code is still to come.
+
+| | Baseline | After first fixes |
+|---|---|---|
+| Model | `gpt-oss-120b` (main) | `gpt-oss-20b` (fallback) |
+| Intents run | 8 | 16 |
+| Task success | 6/8 (75%) | 14/16 (88%) |
+| Constraint violations | 0 | 1 |
+| Tool calls per task | 3.9 | 2.4 |
+| Latency per turn, median / p95 | 2.6 s / 3.3 s | 1.2 s / 2.2 s |
+| Tokens per task | 13,519 | 8,434 |
+| Cost per task (list price) | $0.0022 | $0.0011* |
+
+The columns use different models and different numbers of intents, so they don't show how much the fixes alone helped.
+*Priced at the `gpt-oss-120b` rate, so it's an upper estimate for the smaller model.
+
+Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fallback-20b.md).
+
+### What the evals found, and what changed
+
+| Failure | Cause | Fix |
+|---|---|---|
+| Users had to say yes two or three times (intents 5 and 8) | The model invented confirmation ids or previewed again instead of ordering | The gate supplies the id itself, and a confirmed yes goes straight to `place_order` |
+| 10 dosas ordered from Bengaluru to Pune, ETA 3 h 35 min (intent 5) | The model used the example id in our own prompt | Example ids removed. Genie refuses dishes from other cities in code, and MCP clients get a cart warning |
+| Whole turn failed with a 400 | The model sends `null` for filters it isn't using | Optional inputs accept `null` on the MCP server and in REST |
+| Two of the 8 injected restaurants weren't detected (R007, R077) | The patterns missed them, and the test had the same incomplete list | More patterns, and the test now works out the answer from the dataset |
+
+The scorer was wrong too. It first passed the extra confirmations and the cross-city order, and failed a good clarifying question that had no question mark. Reading the transcripts caught all three.
+
 ## Test logins
 
 | Email | Password | Profile |
@@ -156,10 +206,10 @@ These are public demo accounts, created by `npm run db:setup`.
 | M3 | MCP server: 8 tools, typed schemas, per-user auth, confirmation flow; verified with MCP Inspector | ✅ |
 | M4 | Genie agent: multi-turn edits, one clarifying question, cart preview, waits for yes | ✅ |
 | M5 | Guardrails in code | ✅ |
-| M6 | Evals | ⏳ Day 4 |
+| M6 | Evals: runner, scoring and report | ⏳ Runner done, full 31-intent run pending |
 | G1 | Streaming replies with a readable tool trace | ✅ |
-| G2 | Preference memory ("your usual") | ⏳ Day 4 |
-| G3 | Live order tracking | Partial: the order card polls every 3 s. Push into the chat comes on Day 4 |
+| G2 | Preference memory ("your usual") | ✅ |
+| G3 | Live order tracking pushed into the chat (SSE) | ✅ |
 
 ## AI usage log
 

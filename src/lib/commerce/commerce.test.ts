@@ -11,6 +11,7 @@ import {
   previewOrder,
   searchRestaurants,
   trackOrder,
+  usualFor,
   viewCart,
   type Actor,
 } from "./index";
@@ -269,5 +270,26 @@ describe("lifecycle simulator, tracking, cancel", () => {
     const o = await placeOrder(a, { confirmation_id: (await previewOrder(a, NOON)).confirmation_id }, NOON);
     await rejects(trackOrder(b, o.order_id, NOON), "NOT_FOUND");
     await rejects(cancelOrder(b, o.order_id, NOON), "NOT_FOUND");
+  });
+});
+
+describe("your usual", () => {
+  it("is the most repeated order, ignores cancelled ones, and is re-checked against the profile", async () => {
+    const a = await actor({ diet: "veg", city: "Bengaluru", budget: 5000 });
+    expect(await usualFor(a, NOON)).toBeNull();
+    const order = async (dish: string, quantity: number, at: Date) => {
+      await addToCart(a, { dish_id: dish, quantity }, at);
+      return placeOrder(a, { confirmation_id: (await previewOrder(a, at)).confirmation_id }, at);
+    };
+    await order("D0001", 2, NOON);
+    await order("D0001", 2, later(NOON, 10));
+    await order("D0005", 1, later(NOON, 20));
+    for (const s of [30, 40, 50]) await cancelOrder(a, (await order("D0010", 1, later(NOON, s))).order_id, later(NOON, s + 1));
+
+    expect(await usualFor(a, NOON)).toMatchObject({ times: 2, available: true, items: [{ dish_id: "D0001", quantity: 2 }] });
+    // D0001 isn't Jain-friendly, so switching to Jain makes the usual unavailable.
+    const jain = { ...a, profile: { ...a.profile, diet: "jain" as const } };
+    expect(await usualFor(jain, NOON)).toMatchObject({ available: false, unavailable_reason: expect.any(String) });
+    expect(await usualFor(a, LATE)).toMatchObject({ available: false, unavailable_reason: expect.stringContaining("closed") });
   });
 });
