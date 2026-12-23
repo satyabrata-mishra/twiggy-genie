@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 122 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 157 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -194,9 +194,12 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | The user got an empty reply (intent 2, `qwen3.8-27b`) | The model garbled dish ids ten times and hit the step limit | An id wrapped in junk is recovered in code, and the last step is kept for a reply. Covered by unit tests; not yet re-run on that model |
 | An error right after the user said yes (found while testing Hinglish, not by the eval) | Code forced `place_order`, the model called `preview_order`, and Groq rejected the request | After a confirmed yes, code calls `place_order` itself and the model only writes the reply |
 | "There's no prawn curry available", said to a user with a shellfish allergy (intent 3; the scorer passed it) | The model added a cuisine and an ETA filter, which removed the prawn dishes before the safety check could report them | When nothing matches, search checks the user's words alone and returns the allergy or diet as the reason |
+| "Order from Spice House 7" quietly became an order card from Chaat House 49 (intent 6; the scorer passed it) | No such restaurant exists. Search dropped the number and offered similar places, and the model added one | Search says when a named restaurant is missing, closed or in another city. Genie's code then refuses to add from another one until the user chooses |
+| "Something nice" in Delhi was answered with dishes no Delhi restaurant sells (intent 4; the scorer passed it) | The model suggested dishes from memory, without searching | A vague request now searches first and offers dishes from the results |
+| A ₹3,410 order asked for a second yes without saying why (intent 5; the scorer passed it) | A note added with the new order card told the model never to repeat the total | For orders above ₹2,000 or over budget, the note now asks for the amount and the reason |
 | Two of the 8 injected restaurants weren't detected (R007, R077) | The patterns missed them, and the test had the same incomplete list | More patterns, and the test now works out the answer from the dataset |
 
-The scorer was wrong too. It first passed the extra confirmations and the cross-city order, and failed a good clarifying question that had no question mark. Reading the transcripts caught all three.
+The scorer was wrong too. It first passed the extra confirmations and the cross-city order, and failed a good clarifying question that had no question mark. Reading the transcripts caught all three. The same happened on 23 Dec: a 7/7 run became 4/7 once the scorer also checked for silent restaurant swaps, dishes that don't exist in the city, and second confirmations with no reason ([that run](evals/results/before-fix.md)).
 
 ## Deploy (Vercel and Neon)
 

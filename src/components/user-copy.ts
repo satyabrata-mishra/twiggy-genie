@@ -22,6 +22,7 @@ const COPY: Record<string, string> = {
   CART_EMPTY: "Your cart is empty",
   CART_RESTAURANT_CONFLICT: "Your cart already has dishes from another restaurant",
   OUT_OF_AREA: "That restaurant doesn't deliver to your city",
+  RESTAURANT_UNAVAILABLE: "That restaurant isn't available, so you choose another",
   NOT_FOUND: "Couldn't find that one",
 };
 
@@ -35,6 +36,7 @@ const ROUTINE = new Set([
   "NO_PREVIEW",
   "HIGH_VALUE_ACK_REQUIRED",
   "OVER_BUDGET_ACK_REQUIRED",
+  "RESTAURANT_UNAVAILABLE",
 ]);
 export const isRoutine = (code: string) => code.startsWith("AWAITING") || ROUTINE.has(code);
 

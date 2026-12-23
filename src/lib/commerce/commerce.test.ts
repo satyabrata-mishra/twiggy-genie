@@ -51,6 +51,38 @@ describe("query parsing", () => {
 });
 
 describe("search_restaurants", () => {
+  it("says when a named restaurant can't serve the user, and searches only there when it can", async () => {
+    const a = await actor({ diet: "nonveg", allergens: ["peanut"], city: "Bengaluru" });
+    const missing = await searchRestaurants(a, { query: "Spice House 7" }, NOON);
+    expect(missing).toMatchObject({ total_matches: 0, restaurants: [], restaurant_unavailable: { name: "Spice House 7", reason: expect.stringContaining("no restaurant called") } });
+    expect(missing.closest_options!.reason).toMatch(/DIFFERENT restaurants/);
+    expect(missing.closest_options!.restaurants.length).toBeGreaterThan(0);
+    const away = await searchRestaurants(a, { query: "butter chicken from Spice House 64" }, NOON);
+    expect(away.restaurant_unavailable!.reason).toMatch(/in Hyderabad and doesn't deliver to Bengaluru/);
+    expect(away.closest_options!.restaurants[0].top_dishes[0].name).toMatch(/Butter Chicken/);
+
+    const here = await searchRestaurants(a, { query: "Chaat House 49 butter chicken" }, NOON);
+    expect(here.restaurants.map((r) => r.name)).toEqual(["Chaat House 49"]);
+    const noSushi = await searchRestaurants(a, { query: "sushi from Chaat House 49" }, NOON);
+    expect(noSushi.closest_options!.restaurants.map((r) => r.name)).toEqual(["Chaat House 49"]);
+    expect(noSushi).not.toHaveProperty("restaurant_unavailable");
+    // Ordinary searches are untouched.
+    for (const query of ["masala dosa", "biryani", ""]) expect(await searchRestaurants(a, { query }, NOON)).not.toHaveProperty("restaurant_unavailable");
+  });
+
+  it("says when a named restaurant is closed", async () => {
+    const a = await actor({ diet: "nonveg", city: "Pune" });
+    const prev = process.env.ENFORCE_HOURS;
+    process.env.ENFORCE_HOURS = "true";
+    try {
+      expect((await searchRestaurants(a, { query: "Dosa House 41" }, LATE)).restaurant_unavailable?.reason).toMatch(/closed right now/);
+      expect((await searchRestaurants(a, { query: "Dosa House 41" }, NOON)).restaurants.map((r) => r.name)).toEqual(["Dosa House 41"]);
+    } finally {
+      if (prev === undefined) delete process.env.ENFORCE_HOURS;
+      else process.env.ENFORCE_HOURS = prev;
+    }
+  });
+
   it("offers the closest safe options, with the reason, when nothing matches", async () => {
     // Allergy: every prawn dish is hidden, so the alternatives must be shellfish-free.
     const kavya = await actor({ diet: "nonveg", allergens: ["shellfish"], city: "Chennai" });

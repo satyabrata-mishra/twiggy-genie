@@ -106,6 +106,35 @@ function matchesTokens(tokens: string[], dish: Dish, r: Restaurant, any = false)
   return any ? tokens.some((t) => hay.includes(t)) : tokens.every((t) => hay.includes(t));
 }
 
+type NamedRestaurant = { name: string; rest: string; id?: string; unavailable?: string };
+
+/**
+ * Did the user name a restaurant ("Spice House 7")? Word search can't tell: it drops the number
+ * and offers any place that shares a word, so someone could get another restaurant unannounced.
+ */
+export async function findNamedRestaurant(query: string | undefined, city: string, now = new Date()): Promise<NamedRestaurant | null> {
+  const q = (query ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (!q) return null;
+  const all = [...(await loadCatalogue()).restaurants.values()];
+  const baseOf = (r: Restaurant) => r.name.replace(/ \d+$/, "");
+  for (const base of new Set(all.map(baseOf))) {
+    const m = new RegExp(`\\b${base.toLowerCase()}\\b(?: (\\d+)\\b)?`).exec(q);
+    if (!m) continue;
+    const name = m[1] ? `${base} ${m[1]}` : base;
+    const rest = `${q.slice(0, m.index)} ${q.slice(m.index + m[0].length)}`.trim();
+    const same = all.filter((r) => (m[1] ? r.name === name : baseOf(r) === base));
+    const here = same.filter((r) => r.city === city);
+    if (!here.length) {
+      const where = same.length ? `${name} is in ${[...new Set(same.map((r) => r.city))].join(" and ")} and doesn't deliver to ${city}.` : `There is no restaurant called ${name} on Twiggy.`;
+      return { name, rest, unavailable: where };
+    }
+    if (!m[1]) return null; // "Dosa House" without a number: the ordinary word search finds them all
+    const open = restaurantOpen(here[0], now);
+    return { name, rest, id: here[0].id, ...(open.open ? {} : { unavailable: `${name} is closed right now.` }) };
+  }
+  return null;
+}
+
 // ---------- Shapes returned to clients ----------
 
 export type DishView = {
@@ -187,11 +216,41 @@ export type SearchFilters = {
   limit?: number;
 };
 
+type SearchResult = Awaited<ReturnType<typeof runSearch>> & {
+  closest_options?: { reason: string; restaurants: Omit<SearchHit, "_score">[] };
+  restaurant_unavailable?: { name: string; reason: string };
+};
+
 /**
  * Strict search first. When nothing matches, don't leave the agent empty-handed (it
  * would guess): return the closest SAFE options and say what had to give.
  */
-export async function searchRestaurants(actor: Actor, f: SearchFilters, now = new Date()) {
+export async function searchRestaurants(actor: Actor, f: SearchFilters, now = new Date()): Promise<SearchResult> {
+  const named = await findNamedRestaurant(f.query, actor.profile.city, now);
+  if (named?.unavailable && !(named.id && f.include_closed)) {
+    // Never let another restaurant pass for the one they asked for.
+    const others = await searchRestaurants(actor, { ...f, query: named.rest, limit: 3 }, now);
+    const closest = others.total_matches > 0 ? others.restaurants : (others.closest_options?.restaurants ?? []);
+    return {
+      ...others,
+      total_matches: 0,
+      restaurants: [],
+      restaurant_unavailable: { name: named.name, reason: named.unavailable },
+      ...(closest.length
+        ? { closest_options: { reason: `${named.unavailable} These are DIFFERENT restaurants. Tell the user that first, then let them choose. Don't add anything until they do.`, restaurants: closest } }
+        : {}),
+    };
+  }
+  if (named?.id) {
+    const there = await runSearch(actor, { ...f, query: named.rest }, now, false, named.id);
+    if (there.total_matches > 0) return there;
+    const menu = await runSearch(actor, { include_closed: f.include_closed }, now, false, named.id);
+    if (menu.total_matches > 0) {
+      const reason = `${named.name} has nothing safe for this user that fits the other words and limits. These are its best-rated dishes they can have. Tell the user what differs.`;
+      return { ...there, closest_options: { reason, restaurants: menu.restaurants } };
+    }
+  }
+
   let strict = await runSearch(actor, f, now);
   if (strict.total_matches > 0) return strict;
 
@@ -222,7 +281,7 @@ export async function searchRestaurants(actor: Actor, f: SearchFilters, now = ne
   return strict;
 }
 
-async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = false) {
+async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = false, onlyRestaurant?: string) {
   const cat = await loadCatalogue();
   const parsed = parseQuery(f.query);
   const spiceMin = f.spice_min ?? parsed.spiceMin;
@@ -238,6 +297,7 @@ async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = f
 
   for (const r of cat.restaurants.values()) {
     if (r.city !== actor.profile.city) continue;
+    if (onlyRestaurant && r.id !== onlyRestaurant) continue;
     if (f.cuisine && !r.cuisine.toLowerCase().includes(f.cuisine.toLowerCase())) continue;
     if (f.min_rating != null && r.rating < f.min_rating) continue;
 

@@ -101,6 +101,10 @@ export const searchOutput = z.object({
     .object({ reason: z.string(), restaurants: z.array(searchHit) })
     .optional()
     .describe("Only when nothing matched: the nearest safe options and what differs from the request"),
+  restaurant_unavailable: z
+    .object({ name: z.string(), reason: z.string() })
+    .optional()
+    .describe("Only when the query names a restaurant that doesn't exist, is in another city or is closed. Tell the user before offering another"),
   hidden_for_safety: hiddenForSafety,
   closed_restaurants_skipped: z.number(),
 });

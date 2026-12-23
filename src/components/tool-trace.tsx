@@ -33,6 +33,8 @@ function summary(p: ToolPart): string {
   switch (p.toolName) {
     case "search_restaurants": {
       const hidden = (o.hidden_for_safety as { count: number } | undefined)?.count ?? 0;
+      const gone = o.restaurant_unavailable as { name: string } | undefined;
+      if (gone) return `${gone.name} isn't available${o.closest_options ? ", found other restaurants" : ""}`;
       if (o.closest_options) return `No exact match${hidden ? ` you can safely have` : ""}, found the closest options`;
       const found = `Found ${count(o.total_matches as number, "restaurant", "restaurants")}`;
       return hidden ? `${found}, hid ${count(hidden, "unsafe dish", "unsafe dishes")}` : found;

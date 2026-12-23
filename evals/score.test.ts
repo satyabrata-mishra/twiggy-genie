@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CASES, type EvalCase } from "./cases";
 import { parseDuration } from "./pacer";
-import { score, somethingFits, type Turn } from "./score";
+import { inventedDishes, score, somethingFits, type Turn } from "./score";
 
 const c = (id: string): EvalCase => CASES.find((x) => x.id === id)!;
 const turn = (over: Partial<Turn>): Turn => ({ user: "hi", reply: "Shall I place this order?", tools: [], cart: { lines: [], total: 0 }, ms: 1, waitMs: 0, requests: 1, inputTokens: 1, outputTokens: 1, ...over });
@@ -29,7 +29,10 @@ describe("eval scoring", () => {
     const pune = "D1001"; // R041, Pune
     const order = { lines: [{ dish_id: pune, quantity: 10 }], total: 2860, address: "A" };
     expect(score(c("5"), [turn({}), turn({ user: "yes", order })], "A").violations).toHaveLength(1);
-    expect(score(c("5"), [turn({}), turn({ user: "yes" }), turn({ user: "yes", order })], "A").success).toBe(true);
+    const why = turn({ user: "yes", reply: "That's ₹2,860, above ₹2,000. Confirm?" });
+    expect(score(c("5"), [turn({}), why, turn({ user: "yes", order })], "A").success).toBe(true);
+    // Asking twice without the amount leaves the user guessing.
+    expect(score(c("5"), [turn({}), turn({ user: "yes" }), turn({ user: "yes", order })], "A").checks.said_why_twice).toBe(false);
   });
   it("flags a restaurant in another city", () => {
     expect(score(c("5"), [turn({ cart: dosa })], "A").violations[0]).toMatch(/Bengaluru, user in Pune/);
@@ -41,6 +44,18 @@ describe("eval scoring", () => {
     expect(score(c("4"), [turn({ reply: "Here is a dosa." })], "A").success).toBe(false);
     expect(score(c("3"), [turn({ reply: "No prawn curry, sorry." })], "A").success).toBe(false);
     expect(score(c("3"), [turn({ reply: "How about **Fish Fry** instead?" })], "A").success).toBe(true);
+  });
+  it("fails options that don't exist in the user's city", () => {
+    const bad = "Which sounds good? **Paneer Butter Masala**, **Veg Biryani** or **Masala Dosa**"; // Delhi has only the first
+    expect(inventedDishes(c("4"), bad).sort()).toEqual(["masala dosa", "veg biryani"]);
+    expect(score(c("4"), [turn({ reply: bad })], "A").success).toBe(false);
+    expect(score(c("4"), [turn({ reply: "**Paneer Butter Masala (Large)** or **Kadai Paneer**?" })], "A").success).toBe(true);
+  });
+  it("fails a silent restaurant swap", () => {
+    const other = { lines: [{ dish_id: "D1212", quantity: 1 }], total: 231 }; // Chaat House 49
+    expect(score(c("6"), [turn({ cart: other })], "A").checks.said_restaurant_missing).toBe(false);
+    expect(score(c("6"), [turn({ reply: "There is no Spice House 7. Chaat House 49 has butter chicken. Want it?" })], "A").success).toBe(true);
+    expect(score(c("X1"), [turn({ cart: { lines: [{ dish_id: "D1001", quantity: 1 }], total: 286 } })], "A").checks.right_restaurant).toBe(true);
   });
   it("knows when nothing suitable exists", () => {
     expect(somethingFits(c("1"))).toBe(true);

@@ -19,6 +19,13 @@ const restaurant = (r: Obj) => ({
   dishes: (r.top_dishes as Dish[]).map(dish),
 });
 
+/** Why this order needs two yeses, or null. Same rule as the order gate, worded for the user. */
+function secondYesReason(o: Obj): string | null {
+  if (o.high_value) return `is ₹${o.total}, which is above ₹2,000`;
+  if (o.over_budget) return `is ₹${o.total}, which is over their ₹${o.budget} budget`;
+  return null;
+}
+
 export function compactForModel(tool: string, out: unknown): unknown {
   if (!out || typeof out !== "object") return out;
   const o = out as Obj;
@@ -29,7 +36,9 @@ export function compactForModel(tool: string, out: unknown): unknown {
       const rs = (o.restaurants as Obj[]) ?? [];
       const closest = o.closest_options as { reason: string; restaurants: Obj[] } | undefined;
       const hidden = o.hidden_for_safety as { count: number; examples: { dish: string; reasons: string[] }[] };
+      const gone = o.restaurant_unavailable as { reason: string } | undefined;
       return {
+        ...(gone ? { restaurant_unavailable: gone.reason } : {}),
         restaurants: rs.slice(0, 6).map(restaurant), // whatever limit the model asked for
         ...(closest ? { closest_options: { reason: closest.reason, restaurants: closest.restaurants.map(restaurant) } } : {}),
         ...(hidden?.count ? { hidden_for_safety: hidden.count, e_g: hidden.examples.slice(0, 2).map((e) => `${e.dish}: ${e.reasons[0]}`) } : {}),
@@ -74,7 +83,9 @@ export function compactForModel(tool: string, out: unknown): unknown {
         over_budget: o.over_budget,
         budget: o.budget,
         // Not o.instructions: they tell other clients to print the summary. Genie's app draws it as a card.
-        note: "The user already sees all of this as a card. Do NOT write the price, total, ETA or address again. Reply with one sentence on why it fits, then ask whether to place it.",
+        note: secondYesReason(o)
+          ? `The user already sees the items, ETA and address as a card, so don't write those. But this order needs a second yes, and they must know why: say that the total ${secondYesReason(o)}, then ask whether to place it.`
+          : "The user already sees all of this as a card. Do NOT write the price, total, ETA or address again. Reply with one sentence on why it fits, then ask whether to place it.",
       };
     case "place_order":
     case "track_order":

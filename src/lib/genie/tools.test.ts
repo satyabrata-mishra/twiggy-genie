@@ -68,6 +68,27 @@ describe("genie tools", () => {
     await genie.close();
   });
 
+  it("never swaps a named restaurant without asking", async () => {
+    const { genie } = await setup();
+    const found = await exec(genie, "search_restaurants", { query: "Spice House 7" });
+    expect(JSON.stringify(compactForModel("search_restaurants", found))).toContain("no restaurant called Spice House 7");
+    await exec(genie, "search_restaurants", { query: "" }); // a second search doesn't lift it
+    expect((await exec(genie, "add_to_cart", { dish_id: "D0001" })).error?.code).toBe("RESTAURANT_UNAVAILABLE");
+    await genie.close();
+  });
+
+  it("tells the model to say why an order needs a second yes", async () => {
+    const note = async (budget: number, quantity: number) => {
+      const { genie } = await setup(budget);
+      const out = await exec(genie, "add_to_cart", { dish_id: "D0001", quantity });
+      await genie.close();
+      return (compactForModel("add_to_cart", out) as { preview: { note: string } }).preview.note;
+    };
+    expect(await note(1000, 1)).toMatch(/Do NOT write the price, total/);
+    expect(await note(100, 1)).toMatch(/over their ₹100 budget/);
+    expect(await note(5000, 10)).toMatch(/above ₹2,000/);
+  });
+
   it("treats null optional arguments as not given", async () => {
     const { genie } = await setup();
     const found = await exec(genie, "search_restaurants", { query: "dosa", cuisine: null, max_price: null, spice_min: null, sort: null });

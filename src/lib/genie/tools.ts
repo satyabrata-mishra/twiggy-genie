@@ -67,6 +67,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[]): Prom
   await client.connect(clientT);
   const { tools: mcpTools } = await client.listTools();
   const calls: ToolCallLog[] = [];
+  let unavailable: string | null = null; // the restaurant they named can't serve them (this turn)
 
   async function callMcp(name: string, args: Record<string, unknown>) {
     const t0 = Date.now();
@@ -109,6 +110,11 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[]): Prom
         }
 
         if (t.name === "add_to_cart" && args.quantity !== 0) {
+          // The user named a restaurant we can't offer. Another one needs their say first.
+          if (unavailable) {
+            calls.push({ name: t.name, input: args, ok: false, code: "RESTAURANT_UNAVAILABLE", ms: 0 });
+            return { error: { code: "RESTAURANT_UNAVAILABLE", message: `${unavailable} Don't add a dish from another restaurant yet. Tell the user this, offer 2 or 3 of the options you found with their restaurant names, and wait for their choice.` } };
+          }
           const elsewhere = await otherCity(actor, String(args.dish_id ?? ""));
           if (elsewhere) {
             calls.push({ name: t.name, input: args, ok: false, code: "OUT_OF_AREA", ms: 0 });
@@ -117,6 +123,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[]): Prom
         }
 
         const out = await callMcp(t.name, args);
+        if (t.name === "search_restaurants") unavailable ??= (out as { restaurant_unavailable?: { reason: string } }).restaurant_unavailable?.reason ?? null;
         if (t.name === "preview_order") {
           const ev = previewEvent(out);
           if (ev) events.push(ev);

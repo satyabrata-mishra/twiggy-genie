@@ -46,6 +46,7 @@ The main idea is that the model proposes and code decides. A rule belongs in the
 | Delivery address comes only from the profile | No tool has an address input | Everyone |
 | Instruction-like restaurant text removed | `kernel/injection.ts`, at seed time | Everyone |
 | The user really said yes to the latest preview, twice for large orders | `genie/gate.ts` | Genie |
+| A named restaurant is never swapped for another without asking | `commerce/catalogue.ts` reports it, `genie/tools.ts` refuses the add | Reported to all clients, refused in Genie |
 | Dishes from another city refused | `genie/tools.ts` (MCP clients get a warning in the cart) | Genie |
 | Tone, when to ask, how to summarise | `genie/prompt.ts` | Genie; quality, not safety |
 
