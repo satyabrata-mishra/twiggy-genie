@@ -1,6 +1,6 @@
 import { generateText, type ModelMessage } from "ai";
 import { usualFor, viewCart, type Actor } from "@/lib/commerce";
-import { genieModel, genieProviderOptions, genieStopWhen, placeOnYes, GENIE_MODEL } from "./agent";
+import { genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, GENIE_MODEL } from "./agent";
 import { userTexts, type GateEvent } from "./gate";
 import { replyLanguage } from "./language";
 import { genieInstructions } from "./prompt";
@@ -40,7 +40,7 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
       messages: conv.history,
       tools: genie.tools,
       stopWhen: genieStopWhen,
-      prepareStep: placeOnYes(conv.events, cart.items.length),
+      prepareStep: prepareGenieStep(conv.events, cart.items.length),
       providerOptions: genieProviderOptions,
     });
     conv.history.push(...res.response.messages);

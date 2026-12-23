@@ -8,7 +8,7 @@ import {
 import { currentUser } from "@/lib/auth/session";
 import { usualFor, viewCart } from "@/lib/commerce";
 import { errorJson } from "@/lib/http";
-import { fallbackFetch, genieModel, genieProviderOptions, genieStopWhen, placeOnYes, gateEventsFromUIMessages } from "@/lib/genie/agent";
+import { fallbackFetch, genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, gateEventsFromUIMessages } from "@/lib/genie/agent";
 import { userTexts } from "@/lib/genie/gate";
 import { replyLanguage } from "@/lib/genie/language";
 import { genieInstructions } from "@/lib/genie/prompt";
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
     messages: await convertToModelMessages(messages, { tools: genie.tools, ignoreIncompleteToolCalls: true }),
     tools: genie.tools,
     stopWhen: genieStopWhen,
-    prepareStep: placeOnYes(events, cart.items.length),
+    prepareStep: prepareGenieStep(events, cart.items.length),
     providerOptions: genieProviderOptions,
     onFinish: () => void genie.close(),
     onError: ({ error }) => {

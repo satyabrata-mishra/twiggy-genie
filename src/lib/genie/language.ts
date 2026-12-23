@@ -6,8 +6,8 @@ export type Language = "English" | "Hinglish" | "Hindi";
 
 export const LANGUAGE_RULE: Record<Language, string> = {
   English: "English.",
-  Hinglish: 'Hinglish: Hindi in Roman script mixed with everyday English words, for the whole reply including the final question (e.g. "Order kar doon?"). Keep dish names and numbers as they are.',
-  Hindi: 'Hindi in Devanagari script, for the whole reply including the final question (e.g. "ऑर्डर कर दूँ?"). Keep dish names and numbers as they are.',
+  Hinglish: 'Hinglish: Hindi in Roman script mixed with everyday English words, in every reply, also after a bare "Yes, place it". Never Devanagari. This changes only the wording: still call the same tools, and ask "Order kar doon?" only after add_to_cart returned a preview. Keep dish names and numbers as they are.',
+  Hindi: 'Hindi in Devanagari script, in every reply, also after a bare "Yes, place it". This changes only the wording: still call the same tools, and ask "ऑर्डर कर दूँ?" only after add_to_cart returned a preview. Keep dish names and numbers as they are.',
 };
 
 // Common Hindi words that aren't English words. "do", "me", "main" and "hot" are left out on purpose.

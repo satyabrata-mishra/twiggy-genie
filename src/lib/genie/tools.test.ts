@@ -1,10 +1,10 @@
 /** Genie's tool layer without an LLM: auto-preview and the order gate over the real MCP server. */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { UIMessage } from "ai";
+import { generateText, streamText, type UIMessage } from "ai";
 import dishes from "../../../data/dishes.json";
 import { createEvalUser, resolveToken } from "@/lib/auth/users";
 import { profileInputSchema } from "@/lib/auth/profile";
-import { fallbackFetch, GENIE_FALLBACK_MODELS, gateEventsFromUIMessages, MAX_STEPS, placeOnYes, retryBadToolCall } from "./agent";
+import { fallbackFetch, GENIE_FALLBACK_MODELS, gateEventsFromUIMessages, genieModel, genieProviderOptions, genieStopWhen, MAX_STEPS, prepareGenieStep, retryBadToolCall } from "./agent";
 import { compactForModel } from "./compact";
 import type { GateEvent } from "./gate";
 import { cleanDishId, connectGenieTools, type GenieTools } from "./tools";
@@ -93,17 +93,42 @@ describe("agent helpers", () => {
   const preview: GateEvent = { kind: "preview", confirmationId: "cnf_1", total: 300, highValue: false, overBudget: false, signature: "a" };
   const yes: GateEvent = { kind: "user", text: "yes" };
 
-  it("goes straight to place_order only for a confirmed, non-empty cart, on the first step", () => {
-    expect(placeOnYes([preview, yes], 1)({ stepNumber: 0 })?.toolChoice).toMatchObject({ toolName: "place_order" });
-    expect(placeOnYes([preview, yes], 1)({ stepNumber: 1 })).toBeUndefined();
-    expect(placeOnYes([preview, yes], 0)({ stepNumber: 0 })).toBeUndefined(); // "ok" after the order went through
-    expect(placeOnYes([preview, { kind: "user", text: "make it two" }], 1)({ stepNumber: 0 })).toBeUndefined();
-    expect(placeOnYes([{ ...preview, highValue: true }, yes], 1)({ stepNumber: 0 })).toBeUndefined();
+  it("places the order in code only for a confirmed, non-empty cart, on the first step", () => {
+    const placed = (events: GateEvent[], items: number, stepNumber = 0) => !!(prepareGenieStep(events, items)({ stepNumber }) as { model?: unknown } | undefined)?.model;
+    expect(placed([preview, yes], 1)).toBe(true);
+    expect(placed([preview, yes], 1, 1)).toBe(false);
+    expect(placed([preview, yes], 0)).toBe(false); // "ok" after the order went through
+    expect(placed([preview, { kind: "user", text: "make it two" }], 1)).toBe(false);
+    expect(placed([{ ...preview, highValue: true }, yes], 1)).toBe(false);
+  });
+
+  it.each(["generate", "stream"])("a yes places one order and the model only writes the reply (%s)", async (mode) => {
+    const { genie, events } = await setup();
+    await exec(genie, "add_to_cart", { dish_id: "D0001" });
+    events.push({ kind: "user", text: "Yes, place it" });
+    // A stand-in for Groq: counts requests and answers with plain text.
+    let requests = 0;
+    const spy = vi.fn(async (_u: unknown, init?: RequestInit) => {
+      requests++;
+      expect(init!.body as string).toContain("PLACED"); // it sees the finished order
+      const base = { id: "1", created: 1, model: "m" };
+      if (mode === "generate") return Response.json({ ...base, object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "Order ho gaya!" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+      const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ ...base, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      return new Response(chunk({ role: "assistant", content: "Order ho gaya!" }, null) + chunk({}, "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    });
+    vi.stubEnv("GROQ_API_KEY", "test");
+    const options = { model: genieModel("m", spy as unknown as typeof fetch), prompt: "Yes, place it", tools: genie.tools, stopWhen: genieStopWhen, prepareStep: prepareGenieStep(events, 1), providerOptions: genieProviderOptions };
+    const text = mode === "generate" ? (await generateText(options)).text : await streamText(options).text;
+    vi.unstubAllEnvs();
+    expect(text).toBe("Order ho gaya!");
+    expect(requests).toBe(1);
+    expect(genie.calls.filter((c) => c.name === "place_order").map((c) => c.ok)).toEqual([true]);
+    await genie.close();
   });
 
   it("keeps the last step for a reply, so a turn never ends in silence", () => {
-    expect(placeOnYes([], 0)({ stepNumber: MAX_STEPS - 1 })?.toolChoice).toBe("none");
-    expect(placeOnYes([], 0)({ stepNumber: MAX_STEPS - 2 })).toBeUndefined();
+    expect(prepareGenieStep([], 0)({ stepNumber: MAX_STEPS - 1 })).toEqual({ toolChoice: "none" });
+    expect(prepareGenieStep([], 0)({ stepNumber: MAX_STEPS - 2 })).toBeUndefined();
   });
 
   it("recovers a dish id wrapped in junk, and never picks between two", () => {

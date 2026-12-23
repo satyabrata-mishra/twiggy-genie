@@ -1,15 +1,16 @@
 import { createGroq } from "@ai-sdk/groq";
+import type { LanguageModelV4, LanguageModelV4FinishReason, LanguageModelV4StreamPart, LanguageModelV4ToolCall, LanguageModelV4Usage } from "@ai-sdk/provider";
 import { isStepCount, type UIMessage } from "ai";
 import { decidePlaceOrder, previewEvent, type GateEvent } from "./gate";
 
 export const GENIE_MODEL = process.env.GENIE_MODEL ?? "openai/gpt-oss-120b";
 export const MAX_STEPS = 10;
 
-/** Groq answers 400 "tool_use_failed" when the model writes a malformed tool call. Sampling again usually works. */
+/** Groq answers 400 when the model writes a malformed tool call. Sampling again usually works. */
 export function retryBadToolCall(base: typeof fetch): typeof fetch {
   return async (input, init) => {
     const res = await base(input, init);
-    if (res.status !== 400 || !(await res.clone().text()).includes("tool_use_failed")) return res;
+    if (res.status !== 400 || !/tool_use_failed|tool call validation failed/i.test(await res.clone().text())) return res;
     return base(input, init);
   };
 }
@@ -40,18 +41,51 @@ export const fallbackFetch: typeof fetch = async (input, init) => {
   return res;
 };
 
+/** A stand-in "model" that makes exactly one call: place_order. Nothing is sent to Groq. */
+function placeOrderStep(confirmationId: string): LanguageModelV4 {
+  const call: LanguageModelV4ToolCall = {
+    type: "tool-call",
+    toolCallId: `place_${confirmationId}`,
+    toolName: "place_order",
+    input: JSON.stringify({ confirmation_id: confirmationId }),
+  };
+  const finishReason: LanguageModelV4FinishReason = { unified: "tool-calls", raw: undefined };
+  const usage: LanguageModelV4Usage = {
+    inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 0, text: 0, reasoning: 0 },
+  };
+  return {
+    specificationVersion: "v4",
+    provider: "genie",
+    modelId: "order-gate",
+    supportedUrls: {},
+    doGenerate: async () => ({ content: [call], finishReason, usage, warnings: [] }),
+    doStream: async () => ({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
+        start(c) {
+          c.enqueue({ type: "stream-start", warnings: [] });
+          c.enqueue(call);
+          c.enqueue({ type: "finish", finishReason, usage });
+          c.close();
+        },
+      }),
+    }),
+  };
+}
+
 /**
- * When the gate already says "this yes confirms this cart", go straight to place_order
- * on the first step. Left to choose, the model often previewed again first.
+ * When the gate already says "this yes confirms this cart", code calls place_order as the
+ * first step and the model only writes the reply. Left to choose, the model often previewed
+ * again; forced to choose, it sometimes called another tool and the turn failed.
  *
  * On the last allowed step no tools may be called, so a turn that went wrong still ends
  * with a reply. Without this, a run of failed tool calls left the user with nothing.
  */
-export function placeOnYes(events: GateEvent[], cartItems: number) {
-  const confirmed = cartItems > 0 && decidePlaceOrder(events).allowed;
+export function prepareGenieStep(events: GateEvent[], cartItems: number) {
+  const decision = decidePlaceOrder(events);
   return ({ stepNumber }: { stepNumber: number }) => {
     if (stepNumber === MAX_STEPS - 1) return { toolChoice: "none" as const };
-    return confirmed && stepNumber === 0 ? { toolChoice: { type: "tool" as const, toolName: "place_order" } } : undefined;
+    return decision.allowed && cartItems > 0 && stepNumber === 0 ? { model: placeOrderStep(decision.confirmationId) } : undefined;
   };
 }
 
