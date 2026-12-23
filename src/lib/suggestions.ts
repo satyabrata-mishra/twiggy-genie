@@ -8,7 +8,7 @@ const BY_MEAL: Record<MealTime, string[]> = {
   dinner: ["Dinner under ₹350", "Something spicy under ₹300 in 30 minutes"],
   "late night": ["Something quick, in 30 minutes", "A light late night meal"],
 };
-export const timeSuggestions = (now = new Date()) => [...BY_MEAL[mealTime(now)], "Kuch halka khana hai, jaldi", "Something nice"];
+export const timeSuggestions = (now = new Date()) => [...BY_MEAL[mealTime(now)], "Kuch halka khana hai, jaldi"];
 
 export type Weather = { temperature: number; rain: boolean };
 

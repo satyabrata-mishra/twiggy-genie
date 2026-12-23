@@ -1,5 +1,8 @@
 "use client";
 
+import { ChevronRight } from "./icons";
+import { isRoutine, toYou, userMessage, type ServerError } from "./user-copy";
+
 export type ToolPart = {
   type: string;
   toolCallId: string;
@@ -42,36 +45,74 @@ function summary(p: ToolPart): string {
     case "preview_order":
       return `Order summary ready, ₹${o.total}`;
     case "place_order":
-      return `Order placed, ${o.order_id}`;
+      return "Order placed";
     default:
       return `Order is ${String(o.status ?? "").replaceAll("_", " ").toLowerCase()}`;
   }
 }
 
-export function ToolTrace({ part }: { part: ToolPart }) {
-  const err = (part.output as { error?: { code: string; message: string } } | undefined)?.error;
+function describe(part: ToolPart) {
+  const err = (part.output as { error?: ServerError } | undefined)?.error;
   const done = part.state === "output-available";
-  const waiting = !!err?.code.startsWith("AWAITING");
+  const waiting = !!err && isRoutine(err.code);
   const failed = !waiting && (part.state === "output-error" || !!err);
 
   let label = `${BUSY[part.toolName] ?? part.toolName}…`;
-  if (waiting) label = "Held the order until you confirm";
-  else if (err) label = err.message;
+  if (err) label = userMessage(err) ?? "That step didn't work";
   else if (failed) label = "This step failed";
   else if (done) label = summary(part);
 
-  const dot = failed ? "bg-chili" : done && !waiting ? "bg-leaf" : waiting ? "bg-mango" : "animate-pulse bg-mango";
+  // Green means it worked out. A search that ran but matched nothing gets a neutral dot.
+  const empty = part.toolName === "search_restaurants" && (part.output as { total_matches?: number } | undefined)?.total_matches === 0;
+  const dot = failed ? "bg-chili" : waiting ? "bg-warn" : !done ? "animate-pulse bg-muted" : empty ? "bg-muted" : "bg-leaf";
+  return { label, dot, failed, notable: failed || waiting || !done };
+}
+
+function Step({ step }: { step: ReturnType<typeof describe> }) {
   return (
-    <details className="text-sm">
-      <summary className="flex cursor-pointer list-none items-start gap-2 py-0.5 text-muted hover:text-ink">
-        <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${dot}`} />
-        <span className={`min-w-0 ${failed ? "text-chili" : ""}`}>{label}</span>
-        <span className="ml-auto shrink-0 font-mono text-xs">{part.toolName}</span>
+    <>
+      <span aria-hidden className={`mt-2 size-2 shrink-0 rounded-full ${step.dot}`} />
+      <span className={`min-w-0 ${step.failed ? "text-chili" : ""}`}>{step.label}</span>
+    </>
+  );
+}
+
+/** One line for everything Genie did in a reply. Steps open from it, and raw data one level deeper. */
+export function ToolTrace({ parts }: { parts: ToolPart[] }) {
+  if (!parts.length) return null;
+  const steps = parts.map(describe);
+  // What is happening now, or how it ended if that needs attention. Otherwise what was searched.
+  const last = steps[steps.length - 1];
+  const headline = last.notable ? last : (steps[parts.findLastIndex((p) => p.toolName === "search_restaurants")] ?? last);
+  return (
+    <details className="group text-sm">
+      <summary className="flex min-h-11 w-fit cursor-pointer list-none items-start gap-2 py-3 text-muted hover:text-ink [&::-webkit-details-marker]:hidden">
+        <Step step={headline} />
+        <ChevronRight className="-ml-1 transition-transform group-open:rotate-90" />
       </summary>
-      {done && <HiddenDishes output={part.output} />}
-      <pre className="mt-1 mb-2 max-h-64 overflow-auto rounded-lg bg-bg p-3 font-mono text-xs whitespace-pre-wrap">
-        {JSON.stringify({ input: part.input, output: part.output ?? part.errorText }, null, 2)}
-      </pre>
+      <div className="mt-1 mb-2 space-y-2 border-l-2 border-line pl-3 text-muted">
+        <ul className="space-y-1">
+          {parts.map((p, i) => (
+            <li key={p.toolCallId}>
+              <span className="flex items-start gap-2">
+                <Step step={steps[i]} />
+              </span>
+              <HiddenDishes output={p.output} />
+            </li>
+          ))}
+        </ul>
+        <details>
+          <summary className="w-fit cursor-pointer py-3.5 text-caption hover:text-ink">Technical details</summary>
+          {parts.map((p) => (
+            <div key={p.toolCallId} className="mt-2">
+              <p className="font-mono text-caption">{p.toolName}</p>
+              <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-bg p-3 font-mono text-caption whitespace-pre-wrap">
+                {JSON.stringify({ input: p.input, output: p.output ?? p.errorText }, null, 2)}
+              </pre>
+            </div>
+          ))}
+        </details>
+      </div>
     </details>
   );
 }
@@ -81,13 +122,13 @@ function HiddenDishes({ output }: { output: unknown }) {
   const hidden = (output as { hidden_for_safety?: { count: number; examples: { dish: string; restaurant?: string; reasons: string[] }[] } })?.hidden_for_safety;
   if (!hidden?.count) return null;
   return (
-    <div className="my-2 rounded-lg bg-leaf-soft px-3 py-2">
+    <div className="my-2 rounded-lg bg-leaf-soft px-3 py-2 text-ink">
       <p className="font-medium">Left out for your safety</p>
-      <ul className="mt-1 space-y-0.5">
+      <ul className="mt-1 space-y-1">
         {hidden.examples.map((e, i) => (
           <li key={i}>
             {e.dish}
-            {e.restaurant && `, ${e.restaurant}`}: {e.reasons.map((r) => r.replace(`${e.dish} `, "").replace("the user is", "you're")).join(" ")}
+            {e.restaurant && `, ${e.restaurant}`}: {e.reasons.map((r) => toYou(r.replace(`${e.dish} `, ""))).join(" ")}
           </li>
         ))}
         {hidden.count > hidden.examples.length && <li className="text-muted">and {hidden.count - hidden.examples.length} more</li>}

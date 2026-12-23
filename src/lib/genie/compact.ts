@@ -73,7 +73,8 @@ export function compactForModel(tool: string, out: unknown): unknown {
         high_value: o.high_value,
         over_budget: o.over_budget,
         budget: o.budget,
-        instructions: o.instructions,
+        // Not o.instructions: they tell other clients to print the summary. Genie's app draws it as a card.
+        note: "The user already sees all of this as a card. Do NOT write the price, total, ETA or address again. Reply with one sentence on why it fits, then ask whether to place it.",
       };
     case "place_order":
     case "track_order":
@@ -85,6 +86,9 @@ export function compactForModel(tool: string, out: unknown): unknown {
         total: o.total,
         eta_minutes: o.eta_minutes,
         can_cancel: o.can_cancel,
+        ...(tool === "place_order"
+          ? { note: "DONE: the user said yes and this order is placed. Say so and when it arrives, in one sentence. Do NOT ask them to confirm anything, and do NOT write the order_id." }
+          : {}),
       };
     default:
       return o;

@@ -11,15 +11,17 @@ function inline(text: string): ReactNode[] {
     });
 }
 
-export function RichText({ text }: { text: string }) {
+/** `renderItem` may replace a list item, for example with a button. Null keeps it as text. */
+export function RichText({ text, renderItem }: { text: string; renderItem?: (item: string) => ReactNode }) {
   const blocks: ReactNode[] = [];
   let list: string[] = [];
   const flush = () => {
     if (list.length) {
+      const custom = list.map((l) => renderItem?.(l) ?? null);
       blocks.push(
-        <ul key={blocks.length} className="list-disc space-y-0.5 pl-5">
+        <ul key={blocks.length} className={custom.some(Boolean) ? "max-w-md space-y-2 py-1" : "list-disc space-y-1 pl-4"}>
           {list.map((l, i) => (
-            <li key={i}>{inline(l)}</li>
+            <li key={i}>{custom[i] ?? inline(l)}</li>
           ))}
         </ul>,
       );
@@ -36,5 +38,5 @@ export function RichText({ text }: { text: string }) {
     }
   }
   flush();
-  return <div className="space-y-1.5">{blocks}</div>;
+  return <div className="max-w-[70ch] space-y-2">{blocks}</div>;
 }

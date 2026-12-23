@@ -1,133 +1,143 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { CartView } from "@/lib/commerce/cart";
+import { arrival, isActive, STEP_LABEL, type OrderView } from "./order-view";
+import { sharedChecks } from "./confirmation";
+import { Rating, type FactsById } from "./dish-facts";
+import { Flash } from "./flash";
+import { OrderHistory } from "./order-history";
+import { Check, Minus, Plus } from "./icons";
+import { btn, errorBox, warnBox } from "./ui";
+import { toYou } from "./user-copy";
 
-export type OrderView = {
-  order_id: string;
-  status: string;
-  restaurant: { name: string };
-  total: number;
-  seconds_remaining: number;
-  can_cancel: boolean;
-  timeline: { status: string; done: boolean }[];
-};
-
-const STEP_LABEL: Record<string, string> = {
-  PLACED: "Placed",
-  ACCEPTED: "Accepted",
-  PREPARING: "Preparing",
-  OUT_FOR_DELIVERY: "On the way",
-  DELIVERED: "Delivered",
-};
-const stepBtn = "size-8 rounded border border-line hover:border-leaf disabled:opacity-50";
+// aria-disabled while busy, not disabled: a disabled button would drop keyboard focus on every tap.
+const stepBtn =
+  "grid size-11 place-items-center rounded-lg border border-line-strong hover:border-leaf disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
 
 type Props = {
   cart: CartView | null;
+  facts: FactsById;
   budget: number;
+  address: string;
+  /** The latest order, kept live while it is on its way. */
   order: OrderView | null;
+  earlier: OrderView[];
   error: string | null;
   busy: boolean;
-  onQuantity: (dishId: string, quantity: number) => void;
+  /** Separate from busy: an order can be cancelled while Genie is still writing. */
+  cancelBusy: boolean;
+  onQuantity: (dishId: string, quantity: number) => Promise<unknown>;
   onCancel: (orderId: string) => void;
   onReview: () => void;
+  /** The chat already shows this exact cart with a confirm button. */
+  awaitingYes: boolean;
 };
 
-export function CartPanel({ cart, budget, order, error, busy, onQuantity, onCancel, onReview }: Props) {
+export function CartPanel({ cart, facts, budget, address, order, earlier, error, busy, cancelBusy, onQuantity, onCancel, onReview, awaitingYes }: Props) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const active = !!order && isActive(order);
+
+  async function change(dishId: string, quantity: number) {
+    if (busy) return;
+    await onQuantity(dishId, quantity);
+    if (quantity === 0) heading.current?.focus(); // its buttons are gone
+  }
+
   return (
-    <div className="space-y-5">
-      {order && <OrderCard order={order} busy={busy} onCancel={onCancel} />}
-      <section aria-label="Your cart" className="ticket px-5 pt-5 font-mono text-sm">
-        <h2 className="text-center font-display text-lg font-bold">Your cart</h2>
+    <div className="space-y-4">
+      {order && active && <OrderCard key={order.order_id} order={order} busy={cancelBusy} onCancel={onCancel} />}
+      <section aria-label="Your cart" className="ticket px-4 pt-4 lg:pt-5 text-sm tabular-nums">
+        <h2 ref={heading} tabIndex={-1} className="text-center font-display text-heading">Your cart</h2>
         {!cart && !error && <p className="py-6 text-center text-muted">Loading…</p>}
         {cart?.items.length === 0 && <p className="py-6 text-center text-muted">Nothing here yet. Tell Genie what you feel like eating.</p>}
         {!!cart?.items.length && (
           <>
-            <p className="mt-1 text-center text-muted">{cart.restaurant?.name}</p>
+            <p className="mt-1 text-center text-muted">{[cart.restaurant?.name, facts[cart.items[0].dish_id]?.cuisine].filter(Boolean).join(" · ")}</p>
+            <p className="mt-4 flex justify-between text-heading">
+              <span>Total</span>
+              <Flash value={cart.total}>₹{cart.total}</Flash>
+            </p>
+            <p className="mt-1 text-muted">
+              Arrives in {cart.eta_minutes} min · {cart.delivery_fee ? `₹${cart.delivery_fee}` : "Free"} delivery
+            </p>
+            <p className="text-muted">To: {address}</p>
+            {/* Both states are 44px tall, so the steppers below stay under the finger. */}
+            {awaitingYes ? (
+              <p className="mt-4 flex min-h-11 items-center justify-center text-muted">Ready to order. Confirm it in the chat.</p>
+            ) : (
+              <button disabled={busy} onClick={onReview} className={`mt-4 w-full ${btn.primary}`}>
+                Review order
+              </button>
+            )}
             <ul className="mt-4 space-y-3 border-t border-dashed border-line pt-4">
               {cart.items.map((i) => (
                 <li key={i.dish_id}>
                   <div className="flex justify-between gap-3">
-                    <span className="min-w-0">{i.name}</span>
+                    <span className="min-w-0">
+                      {i.name}
+                      <Rating of={facts[i.dish_id]} />
+                    </span>
                     <span className="tabular-nums">₹{i.line_total}</span>
                   </div>
-                  <div className="mt-1.5 flex items-center justify-between gap-3">
-                    <span className="text-xs text-muted">₹{i.unit_price} each</span>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <span className="text-caption text-muted">₹{i.unit_price} each</span>
                     <span className="flex shrink-0 items-center gap-2">
-                      <button disabled={busy} aria-label={`One less ${i.name}`} className={stepBtn} onClick={() => onQuantity(i.dish_id, i.quantity - 1)}>
-                        −
+                      <button aria-disabled={busy} aria-label={`One less ${i.name}`} className={stepBtn} onClick={() => change(i.dish_id, i.quantity - 1)}>
+                        <Minus />
                       </button>
                       <span className="w-5 text-center tabular-nums">{i.quantity}</span>
                       <button
-                        disabled={busy || i.quantity >= 20}
+                        aria-disabled={busy}
+                        disabled={i.quantity >= 20}
                         aria-label={`One more ${i.name}`}
                         className={stepBtn}
-                        onClick={() => onQuantity(i.dish_id, i.quantity + 1)}
+                        onClick={() => change(i.dish_id, i.quantity + 1)}
                       >
-                        +
+                        <Plus />
                       </button>
                     </span>
                   </div>
                 </li>
               ))}
             </ul>
-            <dl className="mt-4 space-y-1 border-t border-dashed border-line pt-4">
-              <div className="flex justify-between text-muted">
-                <dt>Delivery</dt>
-                <dd>{cart.delivery_fee ? `₹${cart.delivery_fee}` : "Free"}</dd>
-              </div>
-              <div className="flex justify-between text-muted">
-                <dt>Arrives in</dt>
-                <dd>{cart.eta_minutes} min</dd>
-              </div>
-              <div className="flex justify-between text-base font-bold">
-                <dt>Total</dt>
-                <dd className="tabular-nums">₹{cart.total}</dd>
-              </div>
-            </dl>
-            <SafetyReceipt cart={cart} budget={budget} />
             {cart.warnings.map((w) => (
-              <p key={w} className="mt-3 rounded bg-mango-soft px-3 py-2 font-sans text-mango-ink">
-                {w.replace("the user's", "your").replace("the user must", "you must")}
+              <p key={w} className={`mt-4 ${warnBox}`}>
+                {toYou(w)}
               </p>
             ))}
-            <button
-              disabled={busy}
-              onClick={onReview}
-              className="mt-4 w-full rounded-lg bg-leaf px-4 py-2.5 font-sans font-medium text-leaf-ink disabled:opacity-60"
-            >
-              Review order
-            </button>
+            <SafetyReceipt cart={cart} budget={budget} />
           </>
         )}
         {error && (
-          <p role="alert" className="mt-3 rounded bg-chili-soft px-3 py-2 font-sans text-chili">
+          <p role="alert" className={`mt-3 ${errorBox}`}>
             {error}
           </p>
         )}
       </section>
+      <OrderHistory orders={order && !active ? [order, ...earlier] : earlier} />
     </div>
   );
 }
 
 /** What the server checked for this cart. Every line comes from its response, not from the chat model. */
 function SafetyReceipt({ cart, budget }: { cart: CartView; budget: number }) {
-  // A dish that breaks the profile has no reasons at all, so nothing is ticked for it.
-  const shared = cart.items[0].safe_because.filter((r) => cart.items.every((i) => i.safe_because.includes(r)));
+  // Only what passed. Anything that didn't is already a warning right above, with the details.
   const checks = [
-    ...shared.map((r) => ({ ok: true, label: r.replace("_", " ") })),
-    { ok: !!cart.restaurant?.is_open, label: cart.restaurant?.is_open ? "Restaurant is taking orders" : "Restaurant is closed" },
-    { ok: cart.total <= budget, label: `${cart.total <= budget ? "Within" : "Over"} your ₹${budget} budget` },
+    ...sharedChecks(cart.items),
+    ...(cart.restaurant?.is_open ? ["Restaurant is taking orders"] : []),
+    ...(cart.total <= budget ? [`Within your ₹${budget} budget`] : []),
   ];
+  if (!checks.length) return null;
   return (
     <div className="mt-4 border-t border-dashed border-line pt-4">
-      <h3 className="text-xs text-muted">Checked for you</h3>
-      <ul className="mt-1.5 space-y-1">
+      <h3 className="text-caption text-muted">Checked for you</h3>
+      <ul className="mt-2 space-y-1">
         {checks.map((c) => (
-          <li key={c.label} className="flex gap-2">
-            <span aria-hidden className={c.ok ? "text-leaf" : "text-chili"}>
-              {c.ok ? "✓" : "!"}
-            </span>
-            <span className="first-letter:uppercase">{c.label}</span>
+          <li key={c} className="flex gap-2">
+            <Check className="text-leaf" />
+            <span className="first-letter:uppercase">{c}</span>
           </li>
         ))}
       </ul>
@@ -136,35 +146,69 @@ function SafetyReceipt({ cart, budget }: { cart: CartView; budget: number }) {
 }
 
 function OrderCard({ order, busy, onCancel }: { order: OrderView; busy: boolean; onCancel: (id: string) => void }) {
-  const cancelled = order.status === "CANCELLED";
-  const active = !cancelled && order.status !== "DELIVERED";
+  const [confirming, setConfirming] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const left = useCountdown(order.seconds_remaining);
+  const { minutes, faster } = arrival(order, left);
   return (
-    <section aria-label="Latest order" className="rounded-2xl border border-line bg-surface p-5">
+    <section aria-label="Latest order" className="rounded-2xl border border-line bg-surface p-4 lg:p-5">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="font-display text-lg font-bold" aria-live="polite">
-          {cancelled ? "Order cancelled" : STEP_LABEL[order.status]}
+        <h2 className="font-display text-heading" aria-live="polite">
+          {STEP_LABEL[order.status]}
         </h2>
         <span className="text-sm text-muted tabular-nums">₹{order.total}</span>
       </div>
       <p className="text-sm text-muted">
-        {order.restaurant.name}
-        {active && `, about ${Math.max(1, Math.ceil(order.seconds_remaining / 60))} min left (demo speed)`}
+        {order.restaurant.name} · Arrives in {minutes} min
       </p>
-      {!cancelled && (
-        <ol className="mt-4 grid grid-cols-5 gap-1.5">
-          {order.timeline.map((s) => (
-            <li key={s.status} className="text-xs">
-              <span className={`mb-1.5 block h-1.5 rounded-full transition-colors ${s.done ? "bg-leaf" : "bg-line"}`} />
-              <span className={s.done ? "" : "text-muted"}>{STEP_LABEL[s.status]}</span>
-            </li>
-          ))}
-        </ol>
-      )}
-      {order.can_cancel && (
-        <button disabled={busy} onClick={() => onCancel(order.order_id)} className="mt-3 text-sm text-chili underline underline-offset-4">
-          Cancel order
-        </button>
-      )}
+      <p className="text-sm text-muted">To: {order.delivery_address}</p>
+      <ol className="mt-4 grid grid-cols-5 gap-2">
+        {order.timeline.map((s) => (
+          <li key={s.status} className="text-caption">
+            <span className={`mb-2 block h-1.5 rounded-full transition-colors ${s.done ? "bg-leaf" : "bg-line"}`} />
+            <span className={s.done ? "" : "text-muted"}>{STEP_LABEL[s.status]}</span>
+          </li>
+        ))}
+      </ol>
+      {faster && <p className="mt-3 text-caption text-muted">Demo: runs faster than real time</p>}
+      {order.can_cancel &&
+        (confirming ? (
+          <div role="group" aria-label="Cancel this order?" className="mt-4 border-t border-line pt-4">
+            <p className="font-medium">Cancel this order?</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                autoFocus
+                onClick={() => {
+                  flushSync(() => setConfirming(false));
+                  cancelRef.current?.focus();
+                }}
+                className={btn.secondary}
+              >
+                Keep it
+              </button>
+              <button disabled={busy} onClick={() => onCancel(order.order_id)} className={btn.danger}>
+                Yes, cancel it
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button ref={cancelRef} disabled={busy} onClick={() => setConfirming(true)} className="mt-1 min-h-11 text-sm text-chili underline underline-offset-4">
+            Cancel order
+          </button>
+        ))}
     </section>
   );
+}
+
+/** Seconds left, counted down here between the server's updates. */
+function useCountdown(seconds: number) {
+  const [left, setLeft] = useState(seconds);
+  useEffect(() => {
+    const start = Date.now();
+    const tick = () => setLeft(Math.max(0, seconds - (Date.now() - start) / 1000));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [seconds]);
+  return left;
 }

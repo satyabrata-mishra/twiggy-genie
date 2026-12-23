@@ -137,7 +137,43 @@ describe("agent helpers", () => {
     for (const junk of ["Qo5vMz8hYBtFZ9Wj", "D0001 or D0002", "D00011", ""]) expect(cleanDishId(junk)).toBe(junk);
   });
 
-  it("samples again once after a malformed tool call", async () => {
+  describe("a malformed tool call inside a stream", () => {
+    const chunk = (delta: object) => `data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`;
+    const bad = `data: ${JSON.stringify({ error: { message: "Tool call validation failed: attempted to call tool 'add_to_cart<|channel|>assistant'", type: "invalid_request_error" } })}\n\n`;
+    const thinking = chunk({ reasoning: "Tool call validation failed is only a thought" });
+    // Small pieces, so events arrive cut in half as they do on a network.
+    const stream = (text: string) => {
+      const pieces = text.match(/[^]{1,25}/g)!.map((p) => new TextEncoder().encode(p));
+      return new Response(new ReadableStream({ pull: (c) => (pieces.length ? c.enqueue(pieces.shift()!) : c.close()) }), { headers: { "content-type": "text/event-stream" } });
+    };
+    const run = async (...replies: string[]) => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const base = vi.fn(async () => stream(replies.shift()!));
+      const text = await (await retryBadToolCall(base as unknown as typeof fetch)("https://x.test")).text();
+      return { text, requests: base.mock.calls.length };
+    };
+    const good = thinking + chunk({ content: "Here you go ₹99" }) + "data: [DONE]\n\n";
+
+    it("is sampled again, and the user only gets the good reply", async () => {
+      expect(await run(thinking + bad, good)).toEqual({ text: good, requests: 2 });
+    });
+    it("gives up after three tries and passes the error on", async () => {
+      expect(await run(bad, bad, bad, good)).toEqual({ text: bad, requests: 3 });
+    });
+    it("is not repeated once words or a tool call have gone out", async () => {
+      const spoke = chunk({ content: "Adding it" }) + bad;
+      expect(await run(spoke, good)).toEqual({ text: spoke, requests: 1 });
+      const called = chunk({ tool_calls: [{ index: 0, id: "1", function: { name: "add_to_cart", arguments: "{}" } }] }) + bad;
+      expect(await run(called, good)).toEqual({ text: called, requests: 1 });
+    });
+    it("leaves good replies and other errors alone", async () => {
+      expect(await run(good)).toEqual({ text: good, requests: 1 });
+      const other = `data: ${JSON.stringify({ error: { message: "Rate limit reached" } })}\n\n`;
+      expect(await run(other, good)).toEqual({ text: other, requests: 1 });
+    });
+  });
+
+  it("samples again after a malformed tool call", async () => {
     const replies = [new Response('{"error":{"code":"tool_use_failed"}}', { status: 400 }), new Response("{}", { status: 200 })];
     const res = await retryBadToolCall(async () => replies.shift()!)("https://x.test");
     expect(res.status).toBe(200);

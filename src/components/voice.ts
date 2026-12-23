@@ -1,5 +1,6 @@
 "use client";
 
+import { OFFLINE } from "./api";
 import { useEffect, useRef, useState } from "react";
 
 const MAX_MS = 30_000;
@@ -34,7 +35,9 @@ export function useDictation(onText: (text: string) => void, onError: (message: 
         const type = rec.mimeType || "audio/webm";
         const form = new FormData();
         form.set("audio", new File(chunks, type.includes("mp4") ? "speech.mp4" : "speech.webm", { type }));
-        const res = await fetch("/api/voice", { method: "POST", body: form });
+        const res = await fetch("/api/voice", { method: "POST", body: form }).catch(() => {
+          throw new Error(OFFLINE);
+        });
         const data = await res.json().catch(() => null);
         if (!res.ok) throw new Error(data?.error?.message ?? "Voice didn't work. Please type instead.");
         if (data.text) callbacks.current.onText(data.text);

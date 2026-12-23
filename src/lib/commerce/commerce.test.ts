@@ -9,12 +9,14 @@ import {
   parseQuery,
   placeOrder,
   previewOrder,
+  dishFacts,
   searchRestaurants,
   trackOrder,
   usualFor,
   viewCart,
   type Actor,
 } from "./index";
+import { brokenItems } from "@/components/confirmation";
 
 // 12:00 IST on 21 Dec 2026 — every Bengaluru restaurant (10:00-23:00) is open.
 const NOON = new Date("2026-12-21T06:30:00Z");
@@ -283,6 +285,19 @@ describe("lifecycle simulator, tracking, cancel", () => {
   });
 });
 
+it("names the dishes a profile change made off-limits, in the wording the app looks for", async () => {
+  const a = await actor({ diet: "veg", city: "Bengaluru", budget: 5000 });
+  await addToCart(a, { dish_id: "D0001" }, NOON);
+  expect(brokenItems(await viewCart(a, NOON))).toEqual([]);
+  const jain = { ...a, profile: { ...a.profile, diet: "jain" as const } };
+  expect(brokenItems(await viewCart(jain, NOON)).map((i) => i.dish_id)).toEqual(["D0001"]);
+});
+
+it("gives the app each dish's own rating and its restaurant's cuisine, and skips unknown dishes", async () => {
+  const facts = await dishFacts(["D0001", "D0001", "nope"]);
+  expect(facts).toEqual({ D0001: { rating: expect.any(Number), cuisine: expect.any(String) } });
+});
+
 describe("your usual", () => {
   it("is the most repeated order, ignores cancelled ones, and is re-checked against the profile", async () => {
     const a = await actor({ diet: "veg", city: "Bengaluru", budget: 5000 });
@@ -296,7 +311,7 @@ describe("your usual", () => {
     await order("D0005", 1, later(NOON, 20));
     for (const s of [30, 40, 50]) await cancelOrder(a, (await order("D0010", 1, later(NOON, s))).order_id, later(NOON, s + 1));
 
-    expect(await usualFor(a, NOON)).toMatchObject({ times: 2, available: true, items: [{ dish_id: "D0001", quantity: 2 }] });
+    expect(await usualFor(a, NOON)).toMatchObject({ times: 2, available: true, items: [{ dish_id: "D0001", quantity: 2 }], total: expect.any(Number) });
     // D0001 isn't Jain-friendly, so switching to Jain makes the usual unavailable.
     const jain = { ...a, profile: { ...a.profile, diet: "jain" as const } };
     expect(await usualFor(jain, NOON)).toMatchObject({ available: false, unavailable_reason: expect.any(String) });

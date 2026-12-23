@@ -3,23 +3,35 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CartView } from "@/lib/commerce/cart";
 import type { Usual } from "@/lib/commerce/usual";
 import { api } from "./api";
-import { CartPanel, type OrderView } from "./cart-panel";
+import { AppHeader } from "./app-header";
+import { AssistantsDialog } from "./assistants-dialog";
+import { CartPanel } from "./cart-panel";
+import { CartSheet } from "./cart-sheet";
+import { brokenItems, buttonTurn, finishedTools, isStatusUpdate, pendingPreview, spokenSummary, summaryIn, upToDate, type Alternative, type Preview } from "./confirmation";
+import { Composer } from "./composer";
+import { DishButton } from "./dish-button";
+import { factsInChat, Rating, type FactsById } from "./dish-facts";
+import { dishesFound, dishesNamed, type DishOption } from "./dish-options";
+import { Flash } from "./flash";
+import { foodRules } from "./food-rules";
+import { ConfirmActions, OrderSummary } from "./order-summary";
+import { isActive, STEP_LABEL, type OrderView } from "./order-view";
 import { ProfileDialog } from "./profile-dialog";
 import type { ProfileForm } from "./profile-fields";
 import { RichText } from "./rich-text";
+import { forgetChat, useSavedChat } from "./saved-chat";
 import { ToolTrace, type ToolPart } from "./tool-trace";
+import { btn, errorBox, warnBox } from "./ui";
+import { toYou } from "./user-copy";
+import { Working } from "./working";
 import { speak, stopSpeaking, useDictation } from "./voice";
 
 type Suggestions = { ideas: string[]; weather: { reason: string; text: string } | null };
 
-const finishedTools = (m: UIMessage) => (m.parts as ToolPart[]).filter((p) => p.type === "dynamic-tool" && p.state === "output-available");
-
-/** Delivery updates pushed by the server, shown in the chat as messages. */
-const isStatusUpdate = (m: UIMessage) => m.id.startsWith("status-");
 const STATUS_TEXT: Record<string, (r: string) => string> = {
   ACCEPTED: (r) => `**${r}** accepted your order.`,
   PREPARING: (r) => `**${r}** is preparing your food.`,
@@ -28,37 +40,35 @@ const STATUS_TEXT: Record<string, (r: string) => string> = {
   CANCELLED: (r) => `Your order from **${r}** is cancelled.`,
 };
 
-/** True when Genie's last step was an order preview (or the gate holding one) that still needs a yes. */
-function awaitingYes(all: UIMessage[]): boolean {
-  const last = all.filter((m) => !isStatusUpdate(m)).at(-1);
-  if (last?.role !== "assistant") return false;
-  const out = finishedTools(last).at(-1)?.output as
-    | { confirmation_id?: string; preview?: { confirmation_id?: string }; error?: { code: string } }
-    | undefined;
-  return !!(out?.confirmation_id ?? out?.preview?.confirmation_id) || !!out?.error?.code.startsWith("AWAITING");
-}
-
-export function GenieApp({ name, initialProfile, ideas }: { name: string; initialProfile: ProfileForm; ideas: string[] }) {
+export function GenieApp({ userId, name, initialProfile, ideas }: { userId: string; name: string; initialProfile: ProfileForm; ideas: string[] }) {
   const router = useRouter();
   const [profile, setProfile] = useState(initialProfile);
-  const [editing, setEditing] = useState(false);
+  const [dialog, setDialog] = useState<"profile" | "assistants" | null>(null);
   const [cart, setCart] = useState<CartView | null>(null);
   const [order, setOrder] = useState<OrderView | null>(null);
+  const [earlier, setEarlier] = useState<OrderView[]>([]);
+  const [known, setKnown] = useState<FactsById>({});
   const [updates, setUpdates] = useState<OrderView[]>([]);
   const [usual, setUsual] = useState<Usual | null>(null);
   const [cartError, setCartError] = useState<string | null>(null);
   const [cartBusy, setCartBusy] = useState(false);
+  const [cartSeenAt, setCartSeenAt] = useState(-1);
+  const [sheet, setSheet] = useState(false);
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<Suggestions>({ ideas, weather: null });
-  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** Set after saving the profile, with the cart warnings the new rules caused. */
+  const [saved, setSaved] = useState<{ warnings: string[] } | null>(null);
   const [aloud, setAloud] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
 
-  const { messages, setMessages, sendMessage, status, error, regenerate, stop } = useChat({
+  const { messages, setMessages, sendMessage, status, error, clearError, regenerate, stop } = useChat({
     transport: new DefaultChatTransport({ api: "/api/chat" }),
   });
   const working = status === "submitted" || status === "streaming";
+  useSavedChat(userId, messages, working, setMessages);
 
   // Weather can take a moment, so the time-based ideas render first and this fills in.
   useEffect(() => {
@@ -67,24 +77,34 @@ export function GenieApp({ name, initialProfile, ideas }: { name: string; initia
 
   const refresh = useCallback(async () => {
     try {
-      const [c, o] = await Promise.all([api<CartView>("/api/cart"), api<{ orders: OrderView[]; usual: Usual | null }>("/api/orders")]);
+      const [c, o] = await Promise.all([api<CartView>("/api/cart"), api<{ orders: OrderView[]; usual: Usual | null; dishes: FactsById }>("/api/orders")]);
       setUsual(o.usual);
+      setKnown((k) => ({ ...k, ...o.dishes }));
       setCart(c);
       setOrder(o.orders[0] ?? null);
+      setEarlier(o.orders.slice(1));
       setCartError(null);
+      return c;
     } catch (e) {
       setCartError((e as Error).message);
+      return null;
     }
   }, []);
+
+  const facts = useMemo(() => ({ ...known, ...factsInChat(messages) }), [known, messages]);
 
   // The cart panel follows the agent: re-read it after every finished tool call.
   const toolCount = messages.reduce((n, m) => n + finishedTools(m).length, 0);
   useEffect(() => {
-    void refresh();
+    let current = true;
+    void refresh().then(() => current && setCartSeenAt(toolCount));
+    return () => {
+      current = false;
+    };
   }, [toolCount, refresh]);
 
   // Live tracking, pushed by the server (SSE), while an order is on its way.
-  const activeOrderId = order && order.status !== "DELIVERED" && order.status !== "CANCELLED" ? order.order_id : null;
+  const activeOrderId = order && isActive(order) ? order.order_id : null;
   useEffect(() => {
     if (!activeOrderId) return;
     let known: string | null = null;
@@ -105,15 +125,23 @@ export function GenieApp({ name, initialProfile, ideas }: { name: string; initia
     setMessages((ms) => {
       const news = updates
         .map((o) => ({ id: `status-${o.order_id}-${o.status}`, role: "assistant" as const, parts: [{ type: "text" as const, text: STATUS_TEXT[o.status]?.(o.restaurant.name) ?? o.status }] }))
-        .filter((n) => !ms.some((m) => m.id === n.id));
+        .filter((n, i, all) => !ms.some((m) => m.id === n.id) && all.findIndex((x) => x.id === n.id) === i);
       return news.length ? [...ms, ...news] : ms;
     });
     setUpdates([]);
   }, [updates, working, setMessages]);
 
+  // Follow new messages, unless the user has scrolled up to read something.
   useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
+    if (atEnd.current) logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [messages, status]);
+
+  // Whatever failed while offline is re-read as soon as the connection is back.
+  useEffect(() => {
+    const again = () => void refresh();
+    window.addEventListener("online", again);
+    return () => window.removeEventListener("online", again);
+  }, [refresh]);
 
   // Read each finished reply once, only while "read aloud" is on.
   const last = messages.at(-1);
@@ -121,118 +149,288 @@ export function GenieApp({ name, initialProfile, ideas }: { name: string; initia
   useEffect(() => {
     if (working || last?.role !== "assistant" || spokenId.current === last.id) return;
     spokenId.current = last.id;
-    if (aloud) speak(last.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(". "));
+    if (!aloud) return;
+    const summary = summaryIn(last);
+    speak([...(summary ? [spokenSummary(summary.preview)] : []), ...last.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))].join(". "));
   }, [aloud, last, working]);
   useEffect(() => () => void stopSpeaking(), []);
 
-  const needsYes = !working && awaitingYes(messages);
+  const pending = working ? null : pendingPreview(messages);
+  const needsYes = !!pending;
+  // Don't judge the summary against a cart that is still being re-read.
+  const cartSettled = !!cart && !cartBusy && cartSeenAt === toolCount;
+  const cartChanged = !!pending && cartSettled && !upToDate(pending.preview, cart, profile);
   const dictation = useDictation((text) => {
-    setVoiceError(null);
+    setNotice(null);
     // Speech never confirms an order by itself: a misheard "yes" must not buy food.
     if (needsYes || working) {
       setInput(text);
       inputRef.current?.focus();
     } else send(text);
-  }, setVoiceError);
+  }, setNotice);
 
   function send(text: string) {
     if (!text.trim() || working) return;
     stopSpeaking();
-    setVoiceError(null);
+    setNotice(null);
+    setSaved(null);
+    atEnd.current = true;
     void sendMessage({ text: text.trim() });
     setInput("");
   }
 
-  async function cartAction(path: string, body?: unknown) {
-    setCartBusy(true);
+  function newChat() {
+    stopSpeaking();
+    setNotice(null);
+    clearError();
+    setMessages([]);
+    inputRef.current?.focus();
+  }
+
+  async function logout() {
     try {
-      await api(path, { method: "POST", body });
+      await api("/api/auth/logout", { method: "POST" });
+    } catch (e) {
+      return setNotice((e as Error).message);
+    }
+    forgetChat(userId);
+    router.refresh();
+  }
+
+  async function cartAction<T>(path: string, body?: unknown): Promise<T | null> {
+    setCartBusy(true);
+    let result: T | null = null;
+    try {
+      result = await api<T>(path, { method: "POST", body });
       await refresh();
     } catch (e) {
       setCartError((e as Error).message);
     }
     setCartBusy(false);
+    return result;
   }
 
-  const chips = [
-    profile.diet === "nonveg" ? "non-veg" : profile.diet,
-    ...profile.allergens.map((a) => `no ${a.replace("_", " ")}`),
-    profile.city,
-    `₹${profile.budget}`,
-  ];
+  async function cancelOrder(id: string) {
+    const cancelled = await cartAction<OrderView>(`/api/orders/${id}/cancel`);
+    // The live stream closes as soon as the order is cancelled, so tell the chat from here.
+    if (cancelled) setUpdates((u) => [...u, cancelled]);
+  }
+
+  /**
+   * Buttons that already know exactly what to do skip the model: same cart and preview rules on
+   * the server, but instant, free, and no chance of picking the wrong dish. The result joins the
+   * conversation like any other turn, so the order gate and Genie both see it.
+   */
+  async function withoutModel(text: string, tool: "add_to_cart" | "view_cart", change: () => Promise<CartView>) {
+    if (working || cartBusy) return;
+    setSheet(false);
+    stopSpeaking();
+    setNotice(null);
+    setCartBusy(true);
+    try {
+      const next = await change();
+      const preview = await api<Preview>("/api/orders/preview", { method: "POST" });
+      atEnd.current = true;
+      setMessages((ms) => [...ms, ...buttonTurn(text, tool, next, preview)]);
+    } catch (e) {
+      setNotice((e as Error).message);
+    }
+    await refresh();
+    setCartBusy(false);
+  }
+
+  async function profileSaved(p: ProfileForm) {
+    const before = cart?.warnings ?? [];
+    setProfile(p);
+    const next = await refresh();
+    setSaved({ warnings: (next?.warnings ?? []).filter((w) => !before.includes(w)) });
+  }
+  // Only what still applies: a warning goes away once the cart is fixed.
+  const conflicts = saved?.warnings.filter((w) => cart?.warnings.includes(w)) ?? [];
+  const broken = brokenItems(cart);
+  const plainSaved = !!saved && !conflicts.length;
+  useEffect(() => {
+    if (!plainSaved) return;
+    const timer = setTimeout(() => setSaved(null), 6000);
+    return () => clearTimeout(timer);
+  }, [plainSaved]);
+
+  async function removeBroken() {
+    for (const i of broken) await cartAction("/api/cart", { dish_id: i.dish_id, quantity: 0, mode: "set" });
+    inputRef.current?.focus();
+  }
+
+  const review = () => withoutModel("Show me the order summary", "view_cart", () => api<CartView>("/api/cart"));
+  const swap = (from: Preview["items"][number], to: Alternative) =>
+    withoutModel(`Swap it for ${to.name} from ${to.restaurant}`, "add_to_cart", async () => {
+      // Add first: if the new dish can't be added, the old one is still in the cart.
+      const next = await api<CartView>("/api/cart", { method: "POST", body: { dish_id: to.dish_id, quantity: from.quantity, mode: "set", replace_cart: true } });
+      if (!next.items.some((i) => i.dish_id === from.dish_id)) return next;
+      return api<CartView>("/api/cart", { method: "POST", body: { dish_id: from.dish_id, quantity: 0, mode: "set" } });
+    });
+  const otherRestaurant = (d: DishOption) => !!cart?.items.length && cart.restaurant?.restaurant_id !== d.restaurant_id;
+  const pick = (d: DishOption) =>
+    withoutModel(`I'll take the ${d.name} from ${d.restaurant}`, "add_to_cart", () =>
+      api<CartView>("/api/cart", { method: "POST", body: { dish_id: d.dish_id, quantity: 1, mode: "add", replace_cart: otherRestaurant(d) } }),
+    );
+  const dishButton = (d: DishOption) => (
+    <DishButton
+      key={d.dish_id}
+      dish={d}
+      facts={facts[d.dish_id]}
+      note={otherRestaurant(d) ? "Replaces your current cart" : null}
+      disabled={!cartSettled}
+      onPick={() => pick(d)}
+    />
+  );
+  // Words arriving are progress enough. Anything else needs a sign that Genie is still busy.
+  const tail = last?.role === "assistant" ? last.parts.at(-1) : null;
+  const writing = tail?.type === "text" && !!tail.text;
+  const confirm = pending && {
+    pending,
+    cart,
+    settled: cartSettled,
+    changed: cartChanged,
+    onYes: () => send("Yes, place it"),
+    onNo: () => send("No, don't order yet"),
+    onReview: review,
+  };
+  const replyId = messages.filter((m) => !isStatusUpdate(m)).at(-1)?.id;
+  const cartPanel = (
+    <CartPanel
+      cart={cart}
+      facts={facts}
+      budget={profile.budget}
+      address={profile.address}
+      order={order}
+      earlier={earlier}
+      error={cartError}
+      busy={cartBusy || working}
+      cancelBusy={cartBusy}
+      onQuantity={(dish_id, quantity) => cartAction("/api/cart", { dish_id, quantity, mode: "set" })}
+      onCancel={cancelOrder}
+      onReview={review}
+      awaitingYes={needsYes && !cartChanged}
+    />
+  );
+  // Small screens: one line above the message box that opens the cart. An order on its way is named too.
+  const orderLabel = order && `${activeOrderId ? "Order" : "Last order"}: ${STEP_LABEL[order.status].toLowerCase()}`;
+  const barText = cart?.items.length
+    ? [`${cart.item_count} ${cart.item_count === 1 ? "item" : "items"}`, `₹${cart.total}`, activeOrderId ? orderLabel : `${cart.eta_minutes} min`].join(" · ")
+    : cartError
+      ? "Your cart needs a look"
+      : orderLabel;
+
+  const started = !messages.every(isStatusUpdate);
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-6xl flex-col px-4 lg:h-dvh">
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 py-4">
-        <p className="font-display text-xl font-bold text-leaf">Twiggy Genie</p>
-        <ul className="flex flex-wrap gap-1.5 text-sm" aria-label="Rules Genie follows for you">
-          {chips.map((c) => (
-            <li key={c} className="rounded-full bg-leaf-soft px-2.5 py-1">
-              {c}
-            </li>
-          ))}
-        </ul>
-        <div className="ml-auto flex gap-4 text-sm text-muted">
-          <button
-            aria-pressed={aloud}
-            onClick={() => {
-              if (aloud) stopSpeaking();
-              setAloud(!aloud);
-            }}
-            className={aloud ? "font-medium text-leaf" : "hover:text-ink"}
-          >
-            {aloud ? "Reading aloud" : "Read aloud"}
-          </button>
-          <button onClick={() => setEditing(true)} className="hover:text-ink">
-            Profile
-          </button>
-          <button onClick={() => api("/api/auth/logout", { method: "POST" }).then(() => router.refresh())} className="hover:text-ink">
-            Log out
-          </button>
-        </div>
-      </header>
+    <div className="mx-auto flex h-dvh min-h-[18rem] max-w-(--shell) flex-col px-4">
+      <AppHeader
+        name={name}
+        rules={foodRules(profile)}
+        aloud={aloud}
+        onNewChat={messages.length && !working ? newChat : null}
+        onProfile={() => setDialog("profile")}
+        onAloud={() => {
+          if (aloud) stopSpeaking();
+          setAloud(!aloud);
+        }}
+        onAssistants={() => setDialog("assistants")}
+        onLogout={logout}
+      />
 
-      <div className="grid flex-1 grid-cols-1 gap-6 pb-4 lg:min-h-0 lg:grid-cols-[1fr_22rem]">
-        <main className="flex h-[75dvh] flex-col rounded-2xl border border-line bg-surface lg:h-auto lg:min-h-0">
-          <div ref={logRef} className="flex-1 space-y-5 overflow-y-auto p-5" role="log" aria-label="Conversation with Genie">
-            {messages.length === 0 && (
-              <div className="py-8">
-                <h1 className="font-display text-3xl font-bold text-balance">Hi {name.split(" ")[0]}, what are you craving?</h1>
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 pb-4 short:pb-2 lg:grid-cols-[1fr_22rem] 2xl:grid-cols-[1fr_26rem]">
+        <main className="flex min-h-0 min-w-0 flex-col rounded-2xl border border-line bg-surface">
+          {/* The greeting is the heading until the chat replaces it. */}
+          {started && <h1 className="sr-only">Your chat with Genie</h1>}
+          {/* Both scrolling areas are "relative", or their screen-reader-only text would stretch the page. */}
+          <div ref={logRef} className={`relative flex-1 overflow-y-auto p-4 lg:p-5 ${started ? "space-y-4" : "flex flex-col gap-4"}`} role="log" aria-label="Conversation with Genie"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            }}
+          >
+            {!started && (
+              <div className="mt-auto pt-6">
+                <h1 className="font-display text-title text-balance">Hi {name.split(" ")[0]}, what are you craving?</h1>
                 <p className="mt-2 text-muted">Name a dish, or just a mood, a price and a time limit.</p>
-                <div className="mt-5 flex flex-wrap gap-2">
-                  {usual?.available && (
-                    <button onClick={() => send(usual.times > 1 ? "My usual, please" : "Same as last time, please")} className="rounded-full bg-mango px-4 py-2 text-left font-medium text-[#2b1b00]">
-                      {usual.times > 1 ? "My usual" : "Order again"}: {usual.items.map((i) => `${i.name}${i.quantity > 1 ? ` × ${i.quantity}` : ""}`).join(", ")}
-                    </button>
-                  )}
+                {usual?.available && (
+                  <button
+                    onClick={() => send(usual.times > 1 ? "My usual, please" : "Same as last time, please")}
+                    className="mt-6 flex w-full max-w-md items-center justify-between gap-3 rounded-2xl border border-line-strong p-4 text-left hover:border-leaf"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm text-leaf">{usual.times > 1 ? "My usual" : "Order again"}</span>
+                      <span className="block font-medium">
+                        {usual.items.map((i) => (
+                          <span key={i.dish_id} className="block">
+                            {i.name}
+                            {i.quantity > 1 && ` × ${i.quantity}`}
+                            <Rating of={facts[i.dish_id]} />
+                          </span>
+                        ))}
+                      </span>
+                      <span className="block text-sm text-muted">{[usual.restaurant.name, facts[usual.items[0].dish_id]?.cuisine].filter(Boolean).join(" · ")}</span>
+                    </span>
+                    <span className="font-medium tabular-nums">₹{usual.total}</span>
+                  </button>
+                )}
+                <div className={`flex flex-wrap gap-2 ${usual?.available ? "mt-3" : "mt-6"}`}>
                   {suggestions.weather && (
-                    <button onClick={() => send(suggestions.weather!.text)} className="rounded-full border border-line px-4 py-2 text-left hover:border-leaf">
+                    <button onClick={() => send(suggestions.weather!.text)} className="min-h-11 rounded-3xl border border-line-strong px-4 py-2 text-left hover:border-leaf">
                       <span className="text-muted">{suggestions.weather.reason}:</span> {suggestions.weather.text}
                     </button>
                   )}
-                  {suggestions.ideas.map((s) => (
-                    <button key={s} onClick={() => send(s)} className="rounded-full border border-line px-4 py-2 text-left hover:border-leaf">
+                  {/* Three prompts in all: the weather one takes a place. */}
+                  {suggestions.ideas.filter((_, i) => !suggestions.weather || i !== 1).map((s) => (
+                    <button key={s} onClick={() => send(s)} className="min-h-11 rounded-3xl border border-line-strong px-4 py-2 text-left hover:border-leaf">
                       {s}
                     </button>
                   ))}
                 </div>
               </div>
             )}
-            {messages.map((m) =>
-              m.role === "user" ? (
-                <div key={m.id} className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-leaf px-4 py-2.5 text-leaf-ink">
+            {messages.map((m) => {
+              if (isStatusUpdate(m)) return <StatusRow key={m.id} message={m} />;
+              const summary = m.role === "assistant" ? summaryIn(m) : null;
+              const ask = m.id === replyId ? confirm : null;
+              // Dishes Genie offers without picking one can be tapped, in the latest reply only.
+              const found = m.id === replyId && !working && !summary && m.role === "assistant" ? dishesFound(m) : [];
+              const text = m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+              const inList = found.length > 0 && text.split("\n").some((l) => /^\s*(?:[-*•]|\d+\.)\s/.test(l) && dishesNamed(l, found).length > 0);
+              return m.role === "user" ? (
+                <div key={m.id} className="ml-auto w-fit max-w-[min(85%,40rem)] rounded-2xl rounded-br-sm bg-leaf px-4 py-2 text-leaf-ink">
                   {m.parts.map((p, i) => (p.type === "text" ? <span key={i}>{p.text}</span> : null))}
                 </div>
               ) : (
-                <div key={m.id} className="max-w-[92%] space-y-2">
-                  {m.parts.map((p, i) => {
-                    if (p.type === "text") return <RichText key={i} text={p.text} />;
-                    return p.type === "dynamic-tool" ? <ToolTrace key={i} part={p as ToolPart} /> : null;
-                  })}
+                <div key={m.id} className={`space-y-2 ${summary ? "" : "max-w-[92%]"}`}>
+                  <ToolTrace parts={(m.parts as ToolPart[]).filter((p) => p.type === "dynamic-tool")} />
+                  {m.parts.map((p, i) =>
+                    p.type === "text" ? (
+                      <RichText
+                        key={i}
+                        text={p.text}
+                        renderItem={(item) => {
+                          const [d] = dishesNamed(item, found);
+                          return d ? dishButton(d) : null;
+                        }}
+                      />
+                    ) : null,
+                  )}
+                  {!inList && found.length > 0 && <div className="max-w-md space-y-2">{dishesNamed(text, found).slice(0, 3).map(dishButton)}</div>}
+                  {summary ? (
+                    <OrderSummary summary={summary} facts={facts} confirm={ask} onSwap={(a) => swap(summary.preview.items[0], a)} />
+                  ) : (
+                    ask && (
+                      <div className="max-w-md">
+                        <ConfirmActions {...ask} />
+                      </div>
+                    )
+                  )}
                 </div>
-              ),
-            )}
-            {status === "submitted" && <p className="animate-pulse text-sm text-muted">Genie is thinking…</p>}
+              );
+            })}
+            {working && !writing && <Working />}
             {error && (
               <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-chili-soft px-4 py-3 text-sm text-chili">
                 <span>{/^Genie /.test(error.message) ? error.message : "Genie couldn't finish that reply. Check your cart, then try again."}</span>
@@ -243,97 +441,81 @@ export function GenieApp({ name, initialProfile, ideas }: { name: string; initia
             )}
           </div>
 
-          <div className="border-t border-line p-4">
-            {needsYes && (
-              <div className="mb-3 flex gap-2">
-                <button onClick={() => send("Yes, place it")} className="rounded-full bg-mango px-4 py-2 font-medium text-[#2b1b00]">
-                  Yes, place it
-                </button>
-                <button onClick={() => send("No, don't order yet")} className="rounded-full border border-line px-4 py-2 hover:border-leaf">
-                  Not yet
-                </button>
-              </div>
+          <div className="border-t border-line p-4 short:p-2">
+            {barText && (
+              <button
+                onClick={() => setSheet(true)}
+                aria-haspopup="dialog"
+                className="mb-3 flex min-h-11 w-full short:mb-2 items-center justify-between gap-3 rounded-lg bg-leaf-soft px-4 py-2 text-left text-sm lg:hidden"
+              >
+                <span className="font-medium tabular-nums">
+                  <Flash value={cart?.total}>{barText}</Flash>
+                </span>
+                <span className="shrink-0 font-medium text-leaf">{cart?.items.length ? "View cart" : "View"}</span>
+              </button>
             )}
-            {voiceError && (
-              <p role="alert" className="mb-3 rounded-lg bg-chili-soft px-3 py-2 text-sm text-chili">
-                {voiceError}
+            <div role="status">
+              {plainSaved && <p className="mb-3 rounded-lg bg-leaf-soft px-3 py-2 text-sm">Food profile saved</p>}
+              {conflicts.length > 0 && (
+                <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${warnBox}`}>
+                  <p className="min-w-0 flex-1 basis-48">
+                    Profile saved, but check your cart.{" "}
+                    {broken.length ? `${broken.map((i) => i.name).join(", ")} ${broken.length === 1 ? "no longer fits" : "no longer fit"} your food rules.` : conflicts.map(toYou).join(" ")}
+                  </p>
+                  {broken.length > 0 && (
+                    <button disabled={cartBusy || working} onClick={removeBroken} className={btn.secondary}>
+                      Remove {broken.length === 1 ? "it" : "them"}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {notice && (
+              <p role="alert" className={`mb-3 ${errorBox}`}>
+                {notice}
               </p>
             )}
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                send(input);
-              }}
-            >
-              <button
-                type="button"
-                aria-label={dictation.state === "recording" ? "Stop recording" : "Speak to Genie"}
-                aria-pressed={dictation.state === "recording"}
-                disabled={dictation.state === "transcribing" || working}
-                onClick={() => {
+            <Composer
+              inputRef={inputRef}
+              value={input}
+              placeholder={started ? "Any changes?" : "I'm craving…"}
+              working={working}
+              dictation={{
+                state: dictation.state,
+                toggle: () => {
                   stopSpeaking();
                   dictation.toggle();
-                }}
-                className={`grid size-12 shrink-0 place-items-center rounded-full border disabled:opacity-50 ${dictation.state === "recording" ? "animate-pulse border-chili bg-chili-soft text-chili" : "border-line hover:border-leaf"}`}
-              >
-                {dictation.state === "recording" ? <span className="size-3.5 rounded-sm bg-current" /> : <MicIcon />}
-              </button>
-              <input
-                ref={inputRef}
-                aria-label="Message Genie"
-                className="min-w-0 flex-1 rounded-full border border-line bg-bg px-5 py-3 placeholder:text-muted"
-                placeholder={dictation.state === "recording" ? "Listening. Tap the square when you're done" : dictation.state === "transcribing" ? "Writing down what you said…" : "Spicy, under ₹300, in 30 minutes"}
-                value={input}
-                maxLength={1000}
-                onChange={(e) => setInput(e.target.value)}
-              />
-              {working ? (
-                <button type="button" onClick={() => stop()} className="rounded-full border border-line px-5 py-3 font-medium">
-                  Stop
-                </button>
-              ) : (
-                <button disabled={!input.trim()} className="rounded-full bg-leaf px-5 py-3 font-medium text-leaf-ink disabled:opacity-50">
-                  Send
-                </button>
-              )}
-            </form>
+                },
+              }}
+              onChange={setInput}
+              onSend={() => send(input)}
+              onStop={() => stop()}
+            />
           </div>
         </main>
 
-        <aside className="lg:overflow-y-auto">
-          <CartPanel
-            cart={cart}
-            budget={profile.budget}
-            order={order}
-            error={cartError}
-            busy={cartBusy || working}
-            onQuantity={(dish_id, quantity) => cartAction("/api/cart", { dish_id, quantity, mode: "set" })}
-            onCancel={(id) => cartAction(`/api/orders/${id}/cancel`)}
-            onReview={() => send("Show me the order summary")}
-          />
-        </aside>
+        <aside className="side relative hidden lg:block lg:overflow-y-auto">{cartPanel}</aside>
       </div>
 
-      {editing && (
+      {sheet && <CartSheet onClose={() => setSheet(false)}>{cartPanel}</CartSheet>}
+
+      {dialog === "assistants" && <AssistantsDialog onClose={() => setDialog(null)} />}
+      {dialog === "profile" && (
         <ProfileDialog
           profile={profile}
-          onClose={() => setEditing(false)}
-          onSaved={(p) => {
-            setProfile(p);
-            void refresh();
-          }}
+          onClose={() => setDialog(null)}
+          onSaved={profileSaved}
         />
       )}
     </div>
   );
 }
 
-function MicIcon() {
+/** Delivery news from the server. Set apart from what Genie says. */
+function StatusRow({ message }: { message: UIMessage }) {
   return (
-    <svg aria-hidden viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <rect x="9" y="3" width="6" height="11" rx="3" />
-      <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-    </svg>
+    <div className="mx-auto w-fit max-w-full rounded-lg bg-leaf-soft px-3 py-2 text-center text-sm">
+      {message.parts.map((p, i) => (p.type === "text" ? <RichText key={i} text={p.text} /> : null))}
+    </div>
   );
 }

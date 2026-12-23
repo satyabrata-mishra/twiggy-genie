@@ -6,13 +6,75 @@ import { decidePlaceOrder, previewEvent, type GateEvent } from "./gate";
 export const GENIE_MODEL = process.env.GENIE_MODEL ?? "openai/gpt-oss-120b";
 export const MAX_STEPS = 10;
 
-/** Groq answers 400 when the model writes a malformed tool call. Sampling again usually works. */
+const BAD_TOOL_CALL = /tool_use_failed|tool call validation failed/i;
+const BAD_CALL_RETRIES = 2;
+
+/**
+ * Groq refuses a malformed tool call, and sampling again usually works. The refusal is a 400,
+ * or an error event inside a 200 when the reply is streamed.
+ */
 export function retryBadToolCall(base: typeof fetch): typeof fetch {
   return async (input, init) => {
-    const res = await base(input, init);
-    if (res.status !== 400 || !/tool_use_failed|tool call validation failed/i.test(await res.clone().text())) return res;
+    for (let retry = 0; retry < BAD_CALL_RETRIES; retry++) {
+      const res = await base(input, init);
+      const usable = res.status === 400 ? (BAD_TOOL_CALL.test(await res.clone().text()) ? null : res) : await checkStreamStart(res);
+      if (usable) return usable;
+      console.warn("[genie] malformed tool call, sampling again");
+    }
     return base(input, init);
   };
+}
+
+/**
+ * Holds a stream back until its first words or tool call, then passes everything on. Null if a
+ * malformed tool call came first: nothing was shown or run yet, so the request can be repeated.
+ */
+async function checkStreamStart(res: Response): Promise<Response | null> {
+  if (!res.ok || !res.body || !res.headers.get("content-type")?.includes("text/event-stream")) return res;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const held: Uint8Array[] = [];
+  let pending = "";
+  let started = false;
+  while (!started) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    held.push(value);
+    const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
+    pending = lines.pop()!; // may be cut off mid-event
+    for (const line of lines) {
+      const event = parseEvent(line);
+      if (event?.error && BAD_TOOL_CALL.test(JSON.stringify(event.error))) {
+        await reader.cancel();
+        return null;
+      }
+      const delta = event?.choices?.[0]?.delta;
+      started = !!(event?.error || delta?.content || delta?.tool_calls?.length);
+      if (started) break;
+    }
+  }
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      for (const chunk of held) c.enqueue(chunk);
+    },
+    async pull(c) {
+      const { done, value } = await reader.read();
+      if (done) c.close();
+      else c.enqueue(value);
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+  return new Response(body, { status: res.status, headers: res.headers });
+}
+
+type StreamEvent = { error?: unknown; choices?: { delta?: { content?: string | null; tool_calls?: unknown[] } }[] };
+function parseEvent(line: string): StreamEvent | null {
+  if (!line.startsWith("data:")) return null;
+  try {
+    return JSON.parse(line.slice(5));
+  } catch {
+    return null; // "[DONE]"
+  }
 }
 
 export function genieModel(modelId = GENIE_MODEL, fetchImpl?: typeof fetch) {

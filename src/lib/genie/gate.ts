@@ -101,7 +101,7 @@ export function decidePlaceOrder(events: GateEvent[]): GateDecision {
     return {
       allowed: false,
       code: "AWAITING_USER_CONFIRMATION",
-      message: "Call preview_order if the summary isn't in your last message. Show it (items, total, ETA, address) and wait for the user to reply yes. Do not place the order in this turn.",
+      message: "Call preview_order if the summary isn't in your last message. The app shows it as a card. Ask whether to place the order and wait for the user to reply yes. Do not place the order in this turn.",
     };
   }
   const needsTwo = preview.highValue || preview.overBudget;

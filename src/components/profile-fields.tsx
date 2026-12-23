@@ -1,6 +1,12 @@
 "use client";
 
+import { allergenLabel } from "./food-rules";
+import { Cross } from "./icons";
+
 export type ProfileForm = { diet: string; allergens: string[]; city: string; address: string; budget: number };
+/** `allergens: null` means the question isn't answered yet. An empty list is a real answer. */
+export type ProfileDraft = Omit<ProfileForm, "allergens"> & { allergens: string[] | null };
+export const ALLERGY_ERROR = 'Pick your allergies, or choose "No allergies".';
 
 const DIETS = [
   ["veg", "Vegetarian"],
@@ -11,16 +17,19 @@ const DIETS = [
 const ALLERGENS = ["peanut", "tree_nut", "dairy", "gluten", "soy", "egg", "shellfish"];
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 
-export const inputCls = "mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-normal text-ink placeholder:text-muted";
-const chip = (on: boolean) =>
-  `rounded-full border px-3 py-1.5 text-sm transition-colors ${on ? "border-leaf bg-leaf text-leaf-ink" : "border-line bg-surface hover:border-leaf"}`;
+export const inputCls = "mt-2 w-full min-h-11 rounded-lg border border-line-strong bg-surface px-3 py-2 text-base font-normal text-ink placeholder:text-muted";
+const chipBase = "min-h-11 rounded-3xl border px-4 text-sm";
+const chipOff = "border-line-strong bg-surface hover:border-leaf";
+const chip = (on: boolean) => `${chipBase} ${on ? "border-leaf bg-leaf text-leaf-ink" : chipOff}`;
+/** Avoided foods look nothing like a choice you want: red with a cross, not green. */
+const avoidChip = (on: boolean) => `${chipBase} flex items-center gap-1 ${on ? "border-chili bg-chili-soft font-medium text-chili" : chipOff}`;
 
-export function ProfileFields({ value, onChange }: { value: ProfileForm; onChange: (p: ProfileForm) => void }) {
-  const set = (patch: Partial<ProfileForm>) => onChange({ ...value, ...patch });
+export function ProfileFields({ value, allergyError, onChange }: { value: ProfileDraft; allergyError: string | null; onChange: (p: ProfileDraft) => void }) {
+  const set = (patch: Partial<ProfileDraft>) => onChange({ ...value, ...patch });
   return (
     <div className="space-y-4">
       <fieldset>
-        <legend className="mb-1.5 text-sm font-medium">Diet</legend>
+        <legend className="mb-2 text-sm font-medium">Diet</legend>
         <div className="flex flex-wrap gap-2">
           {DIETS.map(([k, label]) => (
             <button key={k} type="button" aria-pressed={value.diet === k} onClick={() => set({ diet: k })} className={chip(value.diet === k)}>
@@ -29,19 +38,29 @@ export function ProfileFields({ value, onChange }: { value: ProfileForm; onChang
           ))}
         </div>
       </fieldset>
-      <fieldset>
-        <legend className="mb-1.5 text-sm font-medium">Allergies</legend>
+      <fieldset aria-describedby={allergyError ? "allergy-error" : undefined}>
+        <legend className="mb-2 text-sm font-medium">Allergies: never show me</legend>
         <div className="flex flex-wrap gap-2">
           {ALLERGENS.map((a) => {
-            const on = value.allergens.includes(a);
-            const next = on ? value.allergens.filter((x) => x !== a) : [...value.allergens, a];
+            const picked = value.allergens ?? [];
+            const on = picked.includes(a);
+            const next = on ? picked.filter((x) => x !== a) : [...picked, a];
             return (
-              <button key={a} type="button" aria-pressed={on} onClick={() => set({ allergens: next })} className={chip(on)}>
-                {a.replace("_", " ")}
+              <button key={a} type="button" aria-pressed={on} onClick={() => set({ allergens: next.length ? next : null })} className={avoidChip(on)}>
+                {on && <Cross className="-ml-1" />}
+                {allergenLabel(a)}
               </button>
             );
           })}
+          <button type="button" aria-pressed={value.allergens?.length === 0} onClick={() => set({ allergens: [] })} className={chip(value.allergens?.length === 0)}>
+            No allergies
+          </button>
         </div>
+        {allergyError && (
+          <p id="allergy-error" role="alert" className="mt-2 text-sm text-chili">
+            {allergyError}
+          </p>
+        )}
       </fieldset>
       <div className="grid grid-cols-2 gap-3">
         <label className="text-sm font-medium">

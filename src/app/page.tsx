@@ -9,5 +9,5 @@ export default async function Home() {
   const me = await currentUser();
   if (!me) return <AuthForm />;
   const { diet, allergens, city, address, budget } = me.profile;
-  return <GenieApp key={me.user.id} name={me.user.name} ideas={timeSuggestions()} initialProfile={{ diet, allergens, city, address, budget }} />;
+  return <GenieApp key={me.user.id} userId={me.user.id} name={me.user.name} ideas={timeSuggestions()} initialProfile={{ diet, allergens, city, address, budget }} />;
 }

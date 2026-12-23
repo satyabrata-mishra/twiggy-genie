@@ -2,12 +2,15 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { orders, type OrderLine } from "@/lib/db/schema";
 import { checkDish } from "@/lib/kernel";
+import { DELIVERY_FEE } from "./cart";
 import { loadCatalogue, restaurantOpen } from "./catalogue";
 import { policyOf, type Actor } from "./context";
 
 export type Usual = {
   restaurant: { restaurant_id: string; name: string };
   items: { dish_id: string; name: string; quantity: number }[];
+  /** At today's prices, not what it cost last time. */
+  total: number;
   times: number;
   available: boolean;
   unavailable_reason?: string;
@@ -48,6 +51,7 @@ export async function usualFor(actor: Actor, now = new Date()): Promise<Usual | 
   return {
     restaurant: { restaurant_id: r.id, name: r.name },
     items: best.order.lines.map((l) => ({ dish_id: l.dishId, name: l.name, quantity: l.quantity })),
+    total: best.order.lines.reduce((s, l) => s + (cat.dishes.get(l.dishId)?.price ?? l.unitPrice) * l.quantity, DELIVERY_FEE),
     times: best.times,
     available: !reason,
     ...(reason ? { unavailable_reason: reason } : {}),

@@ -138,6 +138,19 @@ export function dishView(actor: Actor, d: Dish, travel: number): DishView {
   };
 }
 
+export type DishFacts = { rating: number; cuisine: string };
+
+/** What helps a person choose. For the app only: cart and order results stay as the MCP contract has them. */
+export async function dishFacts(ids: string[]): Promise<Record<string, DishFacts>> {
+  const cat = await loadCatalogue();
+  return Object.fromEntries(
+    [...new Set(ids)].flatMap((id) => {
+      const d = cat.dishes.get(id);
+      return d ? [[id, { rating: d.rating, cuisine: cat.restaurants.get(d.restaurantId)!.cuisine }]] : [];
+    }),
+  );
+}
+
 const reasonsOf = (v: Violation[]) => v.map((x) => x.message);
 
 // ---------- search_restaurants ----------

@@ -14,9 +14,12 @@ export const LANGUAGE_RULE: Record<Language, string> = {
 const HINGLISH =
   /\b(kuch|kuchh|hai|hain|chahiye|khana|khaana|mujhe|mera|meri|haan|nahi|nahin|karo|kardo|kya|kahan|kitna|kitne|jaldi|halka|teekha|tikha|accha|acha|theek|thik|bhook|aur|wala|wali|sasta|bhej|bhejo|mangwa|mangao|chalo|bhai|yaar|liye)\b/i;
 
+/** Sent by the app's own buttons, always in English, so they say nothing about the user's language. */
+const BUTTON = /^(Swap it for .+ from .+|I'll take the .+ from .+|No, don't order yet|Show me the order summary)$/;
+
 export function replyLanguage(userMessages: string[]): Language {
   // A bare "yes" or "ok" says nothing, so fall back to the message before it.
-  for (const text of userMessages.slice(-3).reverse()) {
+  for (const text of userMessages.filter((t) => !BUTTON.test(t)).slice(-3).reverse()) {
     if (/[\u0900-\u097F]/.test(text)) return "Hindi";
     if (HINGLISH.test(text)) return "Hinglish";
     if (text.trim().split(/\s+/).length > 3) return "English";

@@ -1,18 +1,30 @@
 @import "tailwindcss";
 
+/*
+ * Design system. Each colour has one job:
+ *   leaf: standard actions and success    mango: only the button that places an order
+ *   chili: errors, allergens, cancel      warn: things to notice, such as going over budget
+ *   line: decoration                      line-strong: inputs and choices
+ * Spacing 4 8 12 16 24 32 48, cards 16 (20 from lg). Corners: rounded-lg controls, rounded-2xl cards,
+ * rounded-3xl chips and composer. Shadows on overlays only. Buttons: components/ui.ts. Icons: components/icons.tsx.
+ */
+
 :root {
   color-scheme: light dark;
+  --shell: 72rem; /* widest the app gets */
   --bg: #f3f6f0;
   --surface: #ffffff;
   --ink: #15211a;
   --muted: #5b6b61;
   --line: #d8e0d6;
+  --line-strong: #7c8c82; /* inputs and choices: 3:1 against every surface */
   --leaf: #17653a;
   --leaf-ink: #ffffff;
   --leaf-soft: #e2efe3;
   --mango: #ffb020;
-  --mango-soft: #fff1d1;
-  --mango-ink: #6b4300;
+  --mango-ink: #2b1b00;
+  --warn: #6b4300;
+  --warn-soft: #fff1d1;
   --chili: #b8321f;
   --chili-soft: #fbe6e1;
 }
@@ -23,13 +35,19 @@
     --ink: #e9f0ea;
     --muted: #9db0a3;
     --line: #2b3830;
+    --line-strong: #6b7f72;
     --leaf: #6fcf8f;
     --leaf-ink: #0c1a11;
     --leaf-soft: #1f3327;
-    --mango-soft: #3a2c0f;
-    --mango-ink: #ffd68a;
+    --warn: #ffd68a;
+    --warn-soft: #3a2c0f;
     --chili: #ff9583;
     --chili-soft: #3b1d18;
+  }
+}
+@media (min-width: 96rem) {
+  :root {
+    --shell: 88rem;
   }
 }
 @theme inline {
@@ -38,17 +56,39 @@
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-leaf: var(--leaf);
   --color-leaf-ink: var(--leaf-ink);
   --color-leaf-soft: var(--leaf-soft);
   --color-mango: var(--mango);
-  --color-mango-soft: var(--mango-soft);
   --color-mango-ink: var(--mango-ink);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
   --color-chili: var(--chili);
   --color-chili-soft: var(--chili-soft);
   --font-sans: var(--font-body);
   --font-display: var(--font-head);
   --font-mono: var(--font-ticket);
+}
+/* A phone on its side. */
+@custom-variant short (@media (max-height: 30rem));
+@theme {
+  --text-hero: 3rem;
+  --text-hero--line-height: 3.125rem;
+  --text-hero--font-weight: 700;
+  --text-hero-sm: 2.25rem;
+  --text-hero-sm--line-height: 2.375rem;
+  --text-hero-sm--font-weight: 700;
+  --text-title: 1.875rem;
+  --text-title--line-height: 2.25rem;
+  --text-title--font-weight: 700;
+  --text-heading: 1.125rem;
+  --text-heading--line-height: 1.5rem;
+  --text-heading--font-weight: 700;
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1rem;
+  --text-caption--font-weight: 500;
+  --shadow-overlay: 0 8px 32px rgb(0 0 0 / 0.16);
 }
 body {
   background: var(--bg);
@@ -57,6 +97,14 @@ body {
 }
 button {
   cursor: pointer;
+  transition:
+    color 150ms,
+    background-color 150ms,
+    border-color 150ms,
+    filter 150ms;
+}
+button:active:not(:disabled) {
+  filter: brightness(0.93);
 }
 button:disabled {
   cursor: not-allowed;
@@ -72,6 +120,38 @@ button:disabled {
   background: var(--surface);
   padding-bottom: calc(var(--tooth) + 1.25rem);
   mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / calc(2 * var(--tooth)) 100%;
+}
+/* The cart on small screens slides up when it opens. */
+.sheet {
+  transition: translate 200ms ease-out;
+}
+@starting-style {
+  .sheet[open] {
+    translate: 0 100%;
+  }
+}
+/* A total that just changed. */
+.flash {
+  border-radius: 4px;
+  animation: flash 800ms ease-out;
+}
+@keyframes flash {
+  from {
+    background: var(--leaf-soft);
+    box-shadow: 0 0 0 4px var(--leaf-soft);
+  }
+}
+/* The side column. Room for the scrollbar is always kept, so nothing moves when it appears. */
+.side {
+  scrollbar-gutter: stable;
+  margin-right: -8px;
+}
+.side::-webkit-scrollbar {
+  width: 8px;
+}
+.side::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--line-strong);
 }
 @media (prefers-reduced-motion: reduce) {
   * {

@@ -11,6 +11,8 @@ describe("replyLanguage", () => {
     [["kuch meetha chahiye", "show me two cheap dessert places please"], "English"],
     [["make it two"], "English"],
     [[], "English"],
+    [["kuch teekha chahiye", "Swap it for Masala Dosa from Sweet Corner 85"], "Hinglish"], // sent by a button
+    [["kuch teekha chahiye", "I'll take the Masala Dosa from Sweet Corner 85"], "Hinglish"],
   ])("%j → %s", (msgs, lang) => expect(replyLanguage(msgs)).toBe(lang));
 });
 
