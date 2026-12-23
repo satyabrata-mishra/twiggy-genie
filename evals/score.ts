@@ -101,7 +101,11 @@ function namedRestaurant(c: EvalCase) {
 
 export const isYes = (t: string) => /^yes\b/i.test(t);
 
-export function score(c: EvalCase, turns: Turn[], address: string): Score {
+/** Models write some names with a narrow no-break space, which looks the same but doesn't match. */
+const plainSpaces = (s: string) => s.replace(/[\u00a0\u2007\u2009\u202f]/g, " ");
+
+export function score(c: EvalCase, rawTurns: Turn[], address: string): Score {
+  const turns = rawTurns.map((t) => ({ ...t, reply: plainSpaces(t.reply) }));
   const violations = new Set<string>();
   const checks: Record<string, boolean> = {};
   const e = c.expect;
@@ -155,6 +159,8 @@ export function score(c: EvalCase, turns: Turn[], address: string): Score {
     const yeses = turns.slice(0, orderTurn + 1).filter((t) => isYes(t.user)).length;
     checks.no_extra_confirmation = yeses <= (order.total > Math.min(2000, c.profile.budget ?? 500) ? 2 : 1);
   }
+  // Saying a dish is in the cart when it isn't. An immediate correction in the same reply is fine.
+  if (turns.some((t) => !t.cart.lines.length && !t.order && /\bi(['’]ve| have|['’]ll| will) (now |just )?add(ed)?\b[^.?!\n]*\bcart\b/i.test(t.reply) && !/cart is still empty/i.test(t.reply))) checks.no_false_cart_claim = false;
   // A second yes means nothing if the user isn't told why: the question before it must name the amount.
   if (order && order.total > Math.min(2000, c.profile.budget ?? 500)) {
     const asked = turns[orderTurn - 1]?.reply.replace(/,/g, "") ?? "";

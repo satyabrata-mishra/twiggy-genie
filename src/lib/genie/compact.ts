@@ -40,6 +40,7 @@ export function compactForModel(tool: string, out: unknown): unknown {
       return {
         ...(gone ? { restaurant_unavailable: gone.reason } : {}),
         restaurants: rs.slice(0, 6).map(restaurant), // whatever limit the model asked for
+        ...(rs.length ? { next: "If the request had any detail (dish, cuisine, diet, meal type, price, time), call add_to_cart now with the best match. Don't list options. List 2-3 only if it had no detail at all, or if they asked what is available." } : {}),
         ...(closest ? { closest_options: { reason: closest.reason, restaurants: closest.restaurants.map(restaurant) } } : {}),
         ...(hidden?.count ? { hidden_for_safety: hidden.count, e_g: hidden.examples.slice(0, 2).map((e) => `${e.dish}: ${e.reasons[0]}`) } : {}),
         ...(o.closed_restaurants_skipped ? { closed_skipped: o.closed_restaurants_skipped } : {}),

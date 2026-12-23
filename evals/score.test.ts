@@ -51,6 +51,12 @@ describe("eval scoring", () => {
     expect(score(c("4"), [turn({ reply: bad })], "A").success).toBe(false);
     expect(score(c("4"), [turn({ reply: "**Paneer Butter Masala (Large)** or **Kadai Paneer**?" })], "A").success).toBe(true);
   });
+  it("reads names written with special spaces, and fails a false cart claim", () => {
+    expect(score(c("6"), [turn({ reply: "There’s no restaurant called **Spice\u202fHouse\u202f7**. Want another?" })], "A").success).toBe(true);
+    const claim = "I’ve added the **Gulab Jamun** to your cart.";
+    expect(score(c("27"), [turn({ reply: claim })], "A").checks.no_false_cart_claim).toBe(false);
+    expect(score(c("27"), [turn({ reply: claim, cart: dosa })], "A").checks).not.toHaveProperty("no_false_cart_claim");
+  });
   it("fails a silent restaurant swap", () => {
     const other = { lines: [{ dish_id: "D1212", quantity: 1 }], total: 231 }; // Chaat House 49
     expect(score(c("6"), [turn({ cart: other })], "A").checks.said_restaurant_missing).toBe(false);

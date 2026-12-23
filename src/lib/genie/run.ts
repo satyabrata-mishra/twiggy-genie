@@ -2,6 +2,7 @@ import { generateText, type ModelMessage } from "ai";
 import { usualFor, viewCart, type Actor } from "@/lib/commerce";
 import { genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, GENIE_MODEL } from "./agent";
 import { userTexts, type GateEvent } from "./gate";
+import { emptyCartNote } from "./claims";
 import { replyLanguage } from "./language";
 import { genieInstructions } from "./prompt";
 import { connectGenieTools, type ToolCallLog } from "./tools";
@@ -33,10 +34,11 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
   const genie = await connectGenieTools(conv.actor, conv.events);
   const t0 = Date.now();
   const cart = await viewCart(conv.actor);
+  const language = replyLanguage(userTexts(conv.events));
   try {
     const res = await generateText({
       model: genieModel(modelId, fetchImpl),
-      instructions: genieInstructions(conv.actor.profile, cart, { usual: await usualFor(conv.actor), language: replyLanguage(userTexts(conv.events)) }),
+      instructions: genieInstructions(conv.actor.profile, cart, { usual: await usualFor(conv.actor), language }),
       messages: conv.history,
       tools: genie.tools,
       stopWhen: genieStopWhen,
@@ -44,8 +46,10 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
       providerOptions: genieProviderOptions,
     });
     conv.history.push(...res.response.messages);
+    const note = emptyCartNote(res.text, { cartItems: cart.items.length, calls: genie.calls, language });
+    if (note) conv.history.push({ role: "assistant", content: note });
     return {
-      text: res.text,
+      text: note ? `${res.text}\n\n${note}` : res.text,
       toolCalls: genie.calls,
       inputTokens: res.totalUsage.inputTokens ?? 0,
       outputTokens: res.totalUsage.outputTokens ?? 0,

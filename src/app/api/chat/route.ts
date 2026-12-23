@@ -9,6 +9,7 @@ import { currentUser } from "@/lib/auth/session";
 import { usualFor, viewCart } from "@/lib/commerce";
 import { errorJson } from "@/lib/http";
 import { fallbackFetch, genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, gateEventsFromUIMessages } from "@/lib/genie/agent";
+import { appendNote, emptyCartNote } from "@/lib/genie/claims";
 import { userTexts } from "@/lib/genie/gate";
 import { replyLanguage } from "@/lib/genie/language";
 import { genieInstructions } from "@/lib/genie/prompt";
@@ -39,9 +40,10 @@ export async function POST(req: Request) {
   const genie = await connectGenieTools(actor, events);
 
   const cart = await viewCart(actor);
+  const language = replyLanguage(userTexts(events));
   const result = streamText({
     model: genieModel(undefined, fallbackFetch),
-    instructions: genieInstructions(me.profile, cart, { usual: await usualFor(actor), language: replyLanguage(userTexts(events)) }),
+    instructions: genieInstructions(me.profile, cart, { usual: await usualFor(actor), language }),
     messages: await convertToModelMessages(messages, { tools: genie.tools, ignoreIncompleteToolCalls: true }),
     tools: genie.tools,
     stopWhen: genieStopWhen,
@@ -61,6 +63,6 @@ export async function POST(req: Request) {
         /rate limit|too large/i.test(String(e))
           ? "Genie has hit its model limit for the moment. Your cart is safe, so try again in a minute."
           : "Genie couldn't finish that reply. Check your cart, then try again.",
-    }),
+    }).pipeThrough(appendNote((reply) => emptyCartNote(reply, { cartItems: cart.items.length, calls: genie.calls, language }))),
   });
 }
