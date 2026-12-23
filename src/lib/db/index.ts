@@ -22,6 +22,8 @@ async function create(): Promise<DB> {
     const client = postgres(url, { prepare: false, max: 5 });
     return drizzlePg(client, { schema });
   }
+  // The embedded database writes to disk, which Vercel doesn't keep between requests.
+  if (process.env.VERCEL) throw new Error("DATABASE_URL is not set. Add it to the Vercel project's environment variables.");
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle: drizzleLite } = await import("drizzle-orm/pglite");
   const dir = process.env.PGLITE_DIR ?? "./.pglite";

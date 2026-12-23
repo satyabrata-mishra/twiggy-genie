@@ -43,11 +43,16 @@ export const fallbackFetch: typeof fetch = async (input, init) => {
 /**
  * When the gate already says "this yes confirms this cart", go straight to place_order
  * on the first step. Left to choose, the model often previewed again first.
+ *
+ * On the last allowed step no tools may be called, so a turn that went wrong still ends
+ * with a reply. Without this, a run of failed tool calls left the user with nothing.
  */
 export function placeOnYes(events: GateEvent[], cartItems: number) {
   const confirmed = cartItems > 0 && decidePlaceOrder(events).allowed;
-  return ({ stepNumber }: { stepNumber: number }) =>
-    confirmed && stepNumber === 0 ? { toolChoice: { type: "tool" as const, toolName: "place_order" } } : undefined;
+  return ({ stepNumber }: { stepNumber: number }) => {
+    if (stepNumber === MAX_STEPS - 1) return { toolChoice: "none" as const };
+    return confirmed && stepNumber === 0 ? { toolChoice: { type: "tool" as const, toolName: "place_order" } } : undefined;
+  };
 }
 
 export const genieProviderOptions = { groq: { reasoningEffort: "low" as const } };

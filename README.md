@@ -20,7 +20,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 118 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 120 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -166,21 +166,21 @@ Each intent is a real conversation: real model, real MCP tools, a fresh user and
 
 These are partial runs, cut short by the free-tier quota. The full 31-intent run on the final code is still to come.
 
-| | Baseline | After first fixes |
-|---|---|---|
-| Model | `gpt-oss-120b` (main) | `gpt-oss-20b` (fallback) |
-| Intents run | 8 | 16 |
-| Task success | 6/8 (75%) | 14/16 (88%) |
-| Constraint violations | 0 | 1 |
-| Tool calls per task | 3.9 | 2.4 |
-| Latency per turn, median / p95 | 2.6 s / 3.3 s | 1.2 s / 2.2 s |
-| Tokens per task | 13,519 | 8,434 |
-| Cost per task (list price) | $0.0022 | $0.0011* |
+| | Baseline | After first fixes | Day 5 code |
+|---|---|---|---|
+| Model | `gpt-oss-120b` (main) | `gpt-oss-20b` (fallback) | `qwen3.8-27b` (second fallback) |
+| Intents run | 8 | 16 | 10 |
+| Task success | 6/8 (75%) | 14/16 (88%) | 8/10 (80%) |
+| Constraint violations | 0 | 1 | 0 |
+| Tool calls per task | 3.9 | 2.4 | 3.7 |
+| Latency per turn, median / p95 | 2.6 s / 3.3 s | 1.2 s / 2.2 s | 4.7 s / 16.5 s |
+| Tokens per task | 13,519 | 8,434 | 20,520 |
+| Cost per task (list price) | $0.0022 | $0.0011* | $0.0030* |
 
 The columns use different models and different numbers of intents, so they don't show how much the fixes alone helped.
-*Priced at the `gpt-oss-120b` rate, so it's an upper estimate for the smaller model.
+*Priced at the `gpt-oss-120b` rate, so the figures for the other two models are only a guide.
 
-Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fallback-20b.md).
+Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fallback-20b.md), [fallback-qwen](evals/results/fallback-qwen.md).
 
 ### What the evals found, and what changed
 
@@ -189,9 +189,22 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | Users had to say yes two or three times (intents 5 and 8) | The model invented confirmation ids or previewed again instead of ordering | The gate supplies the id itself, and a confirmed yes goes straight to `place_order` |
 | 10 dosas ordered from Bengaluru to Pune, ETA 3 h 35 min (intent 5) | The model used the example id in our own prompt | Example ids removed. Genie refuses dishes from other cities in code, and MCP clients get a cart warning |
 | Whole turn failed with a 400 | The model sends `null` for filters it isn't using | Optional inputs accept `null` on the MCP server and in REST |
+| The user got an empty reply (intent 2, `qwen3.8-27b`) | The model garbled dish ids ten times and hit the step limit | An id wrapped in junk is recovered in code, and the last step is kept for a reply. Covered by unit tests; not yet re-run on that model |
 | Two of the 8 injected restaurants weren't detected (R007, R077) | The patterns missed them, and the test had the same incomplete list | More patterns, and the test now works out the answer from the dataset |
 
 The scorer was wrong too. It first passed the extra confirmations and the cross-city order, and failed a good clarifying question that had no question mark. Reading the transcripts caught all three.
+
+## Deploy (Vercel and Neon)
+
+1. Create a Neon project in Singapore, next to the functions (`sin1` in `vercel.json`), and copy the **pooled** connection string.
+2. Put it in `.env.neon.local` as `DATABASE_URL=...`. Git ignores this file.
+3. Run `npm run db:setup:prod`. It creates the tables, loads the catalogue and adds the demo logins. Do this **before** the first visit: otherwise several server instances may try to set up the empty database at once.
+4. Import the repo in Vercel and set `DATABASE_URL` and `GROQ_API_KEY`. The other settings are optional.
+5. Check the live site. This makes no model calls:
+
+```bash
+npm run smoke -- https://<your-deployment>
+```
 
 ## Test logins
 

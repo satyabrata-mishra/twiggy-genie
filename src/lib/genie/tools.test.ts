@@ -4,10 +4,10 @@ import type { UIMessage } from "ai";
 import dishes from "../../../data/dishes.json";
 import { createEvalUser, resolveToken } from "@/lib/auth/users";
 import { profileInputSchema } from "@/lib/auth/profile";
-import { fallbackFetch, GENIE_FALLBACK_MODELS, gateEventsFromUIMessages, placeOnYes, retryBadToolCall } from "./agent";
+import { fallbackFetch, GENIE_FALLBACK_MODELS, gateEventsFromUIMessages, MAX_STEPS, placeOnYes, retryBadToolCall } from "./agent";
 import { compactForModel } from "./compact";
 import type { GateEvent } from "./gate";
-import { connectGenieTools, type GenieTools } from "./tools";
+import { cleanDishId, connectGenieTools, type GenieTools } from "./tools";
 
 let prev: string | undefined;
 beforeAll(() => {
@@ -94,11 +94,22 @@ describe("agent helpers", () => {
   const yes: GateEvent = { kind: "user", text: "yes" };
 
   it("goes straight to place_order only for a confirmed, non-empty cart, on the first step", () => {
-    expect(placeOnYes([preview, yes], 1)({ stepNumber: 0 })?.toolChoice.toolName).toBe("place_order");
+    expect(placeOnYes([preview, yes], 1)({ stepNumber: 0 })?.toolChoice).toMatchObject({ toolName: "place_order" });
     expect(placeOnYes([preview, yes], 1)({ stepNumber: 1 })).toBeUndefined();
     expect(placeOnYes([preview, yes], 0)({ stepNumber: 0 })).toBeUndefined(); // "ok" after the order went through
     expect(placeOnYes([preview, { kind: "user", text: "make it two" }], 1)({ stepNumber: 0 })).toBeUndefined();
     expect(placeOnYes([{ ...preview, highValue: true }, yes], 1)({ stepNumber: 0 })).toBeUndefined();
+  });
+
+  it("keeps the last step for a reply, so a turn never ends in silence", () => {
+    expect(placeOnYes([], 0)({ stepNumber: MAX_STEPS - 1 })?.toolChoice).toBe("none");
+    expect(placeOnYes([], 0)({ stepNumber: MAX_STEPS - 2 })).toBeUndefined();
+  });
+
+  it("recovers a dish id wrapped in junk, and never picks between two", () => {
+    expect(cleanDishId("$[user_id, 'D0932']")).toBe("D0932");
+    expect(cleanDishId("R098rD2449q")).toBe("D2449");
+    for (const junk of ["Qo5vMz8hYBtFZ9Wj", "D0001 or D0002", "D00011", ""]) expect(cleanDishId(junk)).toBe(junk);
   });
 
   it("samples again once after a malformed tool call", async () => {

@@ -38,6 +38,12 @@ async function otherCity(actor: Actor, dishId: string): Promise<string | null> {
   }
 }
 
+/** Small models sometimes wrap a real id in junk ("$['D0932']"). Keep the id if there is exactly one. */
+export function cleanDishId(raw: unknown): string {
+  const ids = String(raw ?? "").match(/D\d{4}(?!\d)/g) ?? [];
+  return ids.length === 1 ? ids[0] : String(raw ?? "");
+}
+
 /** `anyOf: [{type: X}, {type: "null"}]` → `type: [X, "null"]`. Same meaning, fewer tokens per request. */
 function shortNullable(schema: JSONSchema7): JSONSchema7 {
   const properties = Object.fromEntries(
@@ -83,7 +89,8 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[]): Prom
       // The model gets a compact view; the UI/trace keep the full structured result.
       toModelOutput: ({ output }) => ({ type: "json", value: compactForModel(t.name, output) as never }),
       execute: async (input) => {
-        const args = (input ?? {}) as Record<string, unknown>;
+        const args = { ...((input ?? {}) as Record<string, unknown>) };
+        if (t.name === "add_to_cart") args.dish_id = cleanDishId(args.dish_id);
 
         if (t.name === "place_order") {
           // ORDER GATE (code, not prompt): see gate.ts

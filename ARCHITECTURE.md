@@ -126,5 +126,6 @@ erDiagram
 
 - The chat history comes from the browser, so someone could forge a "yes" in their own session. They would still need a real confirmation id for their own cart, and diet and allergen rules still apply.
 - Injection cleaning uses patterns. It catches all 8 planted descriptions in the dataset, but new wording could get through. The model would then read it, but still couldn't change the address, skip the confirmation or add an unsafe dish.
+- Migrations also run on first use, with no lock between server instances. A new database should be prepared with `npm run db:setup:prod` before it gets traffic.
 - There is no rate limiting of our own on sign-up, the token endpoint or the chat.
 - Payments, group orders and an admin view were left out to keep the ordering path solid.

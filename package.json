@@ -12,7 +12,9 @@
     "genie": "tsx --env-file=.env.local scripts/genie-chat.ts",
     "eval": "tsx --env-file=.env.local scripts/eval.ts",
     "db:generate": "drizzle-kit generate",
-    "db:setup": "tsx scripts/db-setup.ts"
+    "db:setup": "tsx scripts/db-setup.ts",
+    "db:setup:prod": "tsx --env-file=.env.neon.local scripts/db-setup.ts",
+    "smoke": "tsx scripts/smoke.ts"
   },
   "dependencies": {
     "@ai-sdk/groq": "^4.0.100",
