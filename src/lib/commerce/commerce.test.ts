@@ -59,6 +59,14 @@ describe("search_restaurants", () => {
     expect(alt.restaurants.length).toBeGreaterThan(0);
     for (const d of alt.restaurants.flatMap((r) => r.top_dishes)) expect(d.allergens).not.toContain("shellfish");
 
+    // Filters the agent added must not hide the real reason: it's the allergy.
+    const filtered = await searchRestaurants(kavya, { query: "prawn curry", cuisine: "Indian", max_eta_minutes: 45, max_price: 500, spice_min: 3 }, NOON);
+    expect(filtered.hidden_for_safety.count).toBeGreaterThan(0);
+    expect((filtered as { closest_options?: { reason: string } }).closest_options!.reason).toMatch(/contains shellfish.*Tell the user/);
+    // Without the allergy the same search blames the filters, not safety.
+    const free = await searchRestaurants(await actor({ diet: "nonveg", allergens: [], city: "Chennai" }), { query: "prawn curry", max_price: 5 }, NOON);
+    expect((free as { closest_options?: { reason: string } }).closest_options!.reason).not.toMatch(/unsafe/);
+
     // An impossible limit: say it's the limit, not the dish.
     const a = await actor({ diet: "veg", city: "Bengaluru" });
     const cheap = await searchRestaurants(a, { query: "dosa", max_price: 5 }, NOON);

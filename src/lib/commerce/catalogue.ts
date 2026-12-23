@@ -179,12 +179,24 @@ export type SearchFilters = {
  * would guess): return the closest SAFE options and say what had to give.
  */
 export async function searchRestaurants(actor: Actor, f: SearchFilters, now = new Date()) {
-  const strict = await runSearch(actor, f, now);
+  let strict = await runSearch(actor, f, now);
   if (strict.total_matches > 0) return strict;
 
   const { query, veg_only, include_closed, max_price, max_eta_minutes, spice_min, spice_max, min_rating } = f;
   const base = { veg_only, include_closed, limit: 3 };
   const limits = { max_price, max_eta_minutes, spice_min, spice_max, min_rating };
+
+  // Is the user's allergy or diet the real reason? Extra filters (agents often add some) drop
+  // dishes before the safety check, so look again with the words alone. Without this, someone
+  // allergic to shellfish was told "there's no prawn curry" instead of why it was left out.
+  let because = "";
+  if (strict.applied.query_terms.length) {
+    const words = await runSearch(actor, { query, include_closed: true }, now);
+    if (words.total_matches === 0 && words.hidden_for_safety.count > 0) {
+      strict = { ...strict, hidden_for_safety: words.hidden_for_safety };
+      because = `Dishes like this exist, but every one is unsafe for this user: ${words.hidden_for_safety.examples[0].reasons[0]} Tell the user that this is why, then offer these instead. `;
+    }
+  }
   const attempts: { reason: string; filters: SearchFilters; any?: boolean }[] = [
     { reason: "These match the words but miss at least one limit (price, ETA, spice, rating or cuisine). Tell the user which.", filters: { ...base, query } },
     { reason: "No safe, open dish matches all the words. These match some of them.", filters: { ...base, ...limits, query }, any: true },
@@ -192,7 +204,7 @@ export async function searchRestaurants(actor: Actor, f: SearchFilters, now = ne
   ];
   for (const a of attempts) {
     const r = await runSearch(actor, a.filters, now, a.any);
-    if (r.total_matches > 0) return { ...strict, closest_options: { reason: a.reason, restaurants: r.restaurants } };
+    if (r.total_matches > 0) return { ...strict, closest_options: { reason: because + a.reason, restaurants: r.restaurants } };
   }
   return strict;
 }
