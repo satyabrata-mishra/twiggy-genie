@@ -24,7 +24,7 @@ const chip = (on: boolean) => `${chipBase} ${on ? "border-leaf bg-leaf text-leaf
 /** Avoided foods look nothing like a choice you want: red with a cross, not green. */
 const avoidChip = (on: boolean) => `${chipBase} flex items-center gap-1 ${on ? "border-chili bg-chili-soft font-medium text-chili" : chipOff}`;
 
-export function ProfileFields({ value, allergyError, onChange }: { value: ProfileDraft; allergyError: string | null; onChange: (p: ProfileDraft) => void }) {
+export function ProfileFields({ value, allergyError, addressNote, onChange }: { value: ProfileDraft; allergyError: string | null; addressNote?: string | null; onChange: (p: ProfileDraft) => void }) {
   const set = (patch: Partial<ProfileDraft>) => onChange({ ...value, ...patch });
   return (
     <div className="space-y-4">
@@ -91,10 +91,16 @@ export function ProfileFields({ value, allergyError, onChange }: { value: Profil
           maxLength={300}
           className={inputCls}
           placeholder="Flat, street, area"
+          aria-describedby={addressNote ? "address-note" : undefined}
           value={value.address}
           onChange={(e) => set({ address: e.target.value })}
         />
       </label>
+      {addressNote && (
+        <p id="address-note" className="-mt-2 text-sm text-muted">
+          {addressNote}
+        </p>
+      )}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { compactForModel } from "./compact";
 import type { DishOption } from "./dishes";
 import { replyLanguage } from "./language";
 import { genieInstructions } from "./prompt";
+import { withoutThinking } from "./thinking";
 import { connectGenieTools, type ToolCallLog } from "./tools";
 
 /**
@@ -48,7 +49,8 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
       providerOptions: genieProviderOptions,
     });
     conv.history.push(...res.response.messages);
-    const settled = await settleClaim(res.text, { actor: conv.actor, genie, cartItems: cart.items.length, language });
+    const text = withoutThinking(res.text);
+    const settled = await settleClaim(text, { actor: conv.actor, genie, cartItems: cart.items.length, language });
     const note = settled && "note" in settled ? settled.note : null;
     if (note) conv.history.push({ role: "assistant", content: note });
     if (settled && "call" in settled) {
@@ -61,7 +63,7 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
     }
     conv.found = [...genie.found.now, ...conv.found];
     return {
-      text: note ? `${res.text}\n\n${note}` : res.text,
+      text: note ? `${text}\n\n${note}` : text,
       toolCalls: genie.calls,
       inputTokens: res.totalUsage.inputTokens ?? 0,
       outputTokens: res.totalUsage.outputTokens ?? 0,

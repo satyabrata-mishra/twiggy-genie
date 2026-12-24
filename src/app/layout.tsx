@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Bricolage_Grotesque, Figtree, JetBrains_Mono } from "next/font/google";
+import { THEME_SCRIPT } from "@/components/theme";
 import "./globals.css";
 
 const head = Bricolage_Grotesque({ variable: "--font-head", subsets: ["latin"] });
@@ -13,7 +14,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    // The script below may add data-theme before React starts.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className={`${head.variable} ${body.variable} ${ticket.variable} antialiased`}>{children}</body>
     </html>
   );

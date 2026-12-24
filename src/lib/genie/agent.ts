@@ -2,7 +2,7 @@ import { createGroq } from "@ai-sdk/groq";
 import type { LanguageModelV4, LanguageModelV4FinishReason, LanguageModelV4StreamPart, LanguageModelV4ToolCall, LanguageModelV4Usage } from "@ai-sdk/provider";
 import { isStepCount } from "ai";
 import { decidePlaceOrder, userTexts, type GateEvent } from "./gate";
-import { ORDER_PLACED, replyLanguage, wantsAnything, type Language } from "./language";
+import { NOT_ORDERED, NOT_YET, ORDER_PLACED, replyLanguage, wantsAnything, type Language } from "./language";
 
 export const GENIE_MODEL = process.env.GENIE_MODEL ?? "openai/gpt-oss-120b";
 export const MAX_STEPS = 10;
@@ -168,6 +168,7 @@ export function prepareGenieStep(events: GateEvent[], cartItems: number, offered
     const reply = asked ? null : placedReply(steps.at(-1), replyLanguage(said));
     if (reply) return { model: codeStep({ type: "text", text: reply }) };
     if (stepNumber === MAX_STEPS - 1) return { toolChoice: "none" as const };
+    if (cartItems > 0 && stepNumber === 0 && said.at(-1) === NOT_YET) return { model: codeStep({ type: "text", text: NOT_ORDERED[replyLanguage(said)] }) };
     if (browse && stepNumber === 0) return { model: browseStep() };
     return decision.allowed && cartItems > 0 && stepNumber === 0 ? { model: placeOrderStep(decision.confirmationId) } : undefined;
   };

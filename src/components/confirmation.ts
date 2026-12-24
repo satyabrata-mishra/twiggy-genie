@@ -94,9 +94,12 @@ export function brokenItems(cart: CartView | null) {
   return warning ? cart!.items.filter((i) => warning.includes(i.name)) : [];
 }
 
+/** The cart is from a restaurant in another city, for example after the user moved. MCP clients may order that; people can't want it. */
+export const outOfArea = (cart: CartView | null) => !!cart?.warnings.some((w) => /^.+ is in .+, not .+\. Delivery takes about/.test(w));
+
 /** False once the cart or the profile no longer agrees with the summary, so nobody confirms old details. */
 export const upToDate = (p: Preview, cart: CartView, profile: { address: string; budget: number }) =>
-  matchesCart(p, cart) && p.delivery_address === profile.address && p.budget === profile.budget && !brokenItems(cart).length;
+  matchesCart(p, cart) && p.delivery_address === profile.address && p.budget === profile.budget && !brokenItems(cart).length && !outOfArea(cart);
 
 /** Diet and allergy checks that hold for every dish in the cart. */
 export const sharedChecks = (items: { safe_because: string[] }[]) =>

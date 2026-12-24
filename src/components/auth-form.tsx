@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { api, type ApiError } from "./api";
 import { ALLERGY_ERROR, inputCls, ProfileFields, type ProfileDraft } from "./profile-fields";
+import { Spinner } from "./spinner";
 import { btn, errorBox } from "./ui";
 
 // Public demo accounts created by `npm run db:setup` (documented in the README).
@@ -172,7 +173,7 @@ export function AuthForm() {
         )}
         {/* On click, before the browser's own checks: those stop at the first empty box and would hide this one. */}
         <button disabled={busy} onClick={() => signup && step === 2 && !profile.allergens && setAllergyError(ALLERGY_ERROR)} className={`w-full ${btn.primary}`}>
-          {busy ? "One moment…" : !signup ? "Log in" : step === 1 ? "Continue" : "Create account"}
+          {busy ? <Spinner label="One moment" className="size-5" /> : !signup ? "Log in" : step === 1 ? "Continue" : "Create account"}
         </button>
         <button
           type="button"

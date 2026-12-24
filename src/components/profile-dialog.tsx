@@ -12,6 +12,13 @@ export function ProfileDialog({ profile, onClose, onSaved }: { profile: ProfileF
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const moved = form.city !== profile.city;
+
+  /** The old address is in the old city, so a new city needs a new one. */
+  function change(next: ProfileDraft) {
+    setForm(next.city === form.city ? next : { ...next, address: next.city === profile.city ? profile.address : "" });
+  }
+
   async function save(close: () => void) {
     const { allergens } = form;
     if (!allergens) return setAllergyError(ALLERGY_ERROR);
@@ -37,7 +44,7 @@ export function ProfileDialog({ profile, onClose, onSaved }: { profile: ProfileF
             void save(close);
           }}
         >
-          <ProfileFields value={form} allergyError={form.allergens ? null : allergyError} onChange={setForm} />
+          <ProfileFields value={form} allergyError={form.allergens ? null : allergyError} addressNote={moved ? `Enter your address in ${form.city}.` : null} onChange={change} />
           {error && (
             <p role="alert" className={`mt-4 ${errorBox}`}>
               {error}

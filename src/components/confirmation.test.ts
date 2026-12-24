@@ -2,7 +2,7 @@ import type { UIMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import type { CartView } from "@/lib/commerce/cart";
 import { decidePlaceOrder, gateEventsFromUIMessages, isAffirmative } from "@/lib/genie/gate";
-import { buttonTurn, matchesCart, pendingPreview, type Preview, summaryIn, swapCost, toolRunning, unfinished, upToDate, withoutHalfSentence, yesTo } from "./confirmation";
+import { buttonTurn, matchesCart, pendingPreview, type Preview, summaryIn, swapCost, toolRunning, outOfArea, unfinished, upToDate, withoutHalfSentence, yesTo } from "./confirmation";
 import { chatError, OFFLINE } from "./api";
 import { isRoutine, tidyReply, toYou, userMessage, withoutIds } from "./user-copy";
 
@@ -132,6 +132,20 @@ describe("user copy", () => {
     expect(userMessage({ code: "ALLERGEN_CONFLICT", message: "", violations: [{ message: "Satay contains peanut, which the user is allergic to." }] })).toBe(
       "Satay contains peanut, which you're allergic to.",
     );
+  });
+  it("says a restaurant in another city can't deliver, without the days it would take", () => {
+    const warning = "Dragon Point 62 is in Mumbai, not Delhi. Delivery takes about 3456 minutes. Tell the user.";
+    expect(toYou(warning)).toBe("Dragon Point 62 is in Mumbai and doesn't deliver to Delhi.");
+    expect(outOfArea({ warnings: [warning] } as unknown as CartView)).toBe(true);
+    expect(outOfArea({ warnings: ["Total ₹544 is over the user's budget of ₹400."] } as unknown as CartView)).toBe(false);
+  });
+  it("shows the answer, not the thinking before it", () => {
+    expect(tidyReply("Dosa. Order kar doon?\n\n</think>\n\nDosa. Order kar doon?")).toBe("Dosa. Order kar doon?");
+    expect(tidyReply("<think>They want dosa</think>\nHere you go")).toBe("Here you go");
+    expect(tidyReply("<think>They want do")).toBe("");
+    expect(tidyReply("Here you go\n</thi")).toBe("Here you go\n");
+    expect(tidyReply("Here you go\n</think>")).toBe("Here you go\n"); // nothing follows: this was the answer
+    expect(tidyReply("I think 5 < 6 is fine")).toBe("I think 5 < 6 is fine");
   });
   it("rewrites cart warnings", () => {
     expect(toYou("Total ₹544 is over the user's budget of ₹400.")).toBe("Total ₹544 is over your budget of ₹400.");

@@ -4,11 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { CartView } from "@/lib/commerce/cart";
 import { arrival, isActive, STEP_LABEL, type OrderView } from "./order-view";
-import { sharedChecks } from "./confirmation";
+import { outOfArea, sharedChecks } from "./confirmation";
 import { Rating, type FactsById } from "./dish-facts";
 import { Flash } from "./flash";
 import { OrderHistory } from "./order-history";
 import { Check, Minus, Plus } from "./icons";
+import { Spinner } from "./spinner";
 import { btn, errorBox, warnBox } from "./ui";
 import { toYou } from "./user-copy";
 
@@ -38,6 +39,7 @@ type Props = {
 export function CartPanel({ cart, facts, budget, address, order, earlier, error, busy, cancelBusy, onQuantity, onCancel, onReview, awaitingYes }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const active = !!order && isActive(order);
+  const away = outOfArea(cart);
 
   async function change(dishId: string, quantity: number) {
     if (busy) return;
@@ -50,7 +52,7 @@ export function CartPanel({ cart, facts, budget, address, order, earlier, error,
       {order && active && <OrderCard key={order.order_id} order={order} busy={cancelBusy} onCancel={onCancel} />}
       <section aria-label="Your cart" className="ticket px-[min(1rem,5vw)] pt-4 lg:pt-5 text-sm tabular-nums">
         <h2 ref={heading} tabIndex={-1} className="text-center font-display text-heading">Your cart</h2>
-        {!cart && !error && <p className="py-6 text-center text-muted">Loading…</p>}
+        {!cart && !error && <p className="py-6 text-center text-leaf"><Spinner label="Loading your cart" className="size-8" /></p>}
         {cart?.items.length === 0 && <p className="py-6 text-center text-muted">Nothing here yet. Tell Genie what you feel like eating.</p>}
         {!!cart?.items.length && (
           <>
@@ -59,12 +61,14 @@ export function CartPanel({ cart, facts, budget, address, order, earlier, error,
               <span>Total</span>
               <Flash value={cart.total}>₹{cart.total}</Flash>
             </p>
-            <p className="mt-1 text-muted">
-              Arrives in {cart.eta_minutes} min · {cart.delivery_fee ? `₹${cart.delivery_fee}` : "Free"} delivery
-            </p>
+            {!away && (
+              <p className="mt-1 text-muted">
+                Arrives in {cart.eta_minutes} min · {cart.delivery_fee ? `₹${cart.delivery_fee}` : "Free"} delivery
+              </p>
+            )}
             <p className="text-muted">To: {address}</p>
             {/* Both states are 44px tall, so the steppers below stay under the finger. */}
-            {awaitingYes ? (
+            {away ? null : awaitingYes ? (
               <p className="mt-4 flex min-h-11 items-center justify-center text-muted">Ready to order. Confirm it in the chat.</p>
             ) : (
               <button disabled={busy} onClick={onReview} className={`mt-4 w-full ${btn.primary}`}>
@@ -107,7 +111,7 @@ export function CartPanel({ cart, facts, budget, address, order, earlier, error,
                 {toYou(w)}
               </p>
             ))}
-            <SafetyReceipt cart={cart} budget={budget} />
+            {!away && <SafetyReceipt cart={cart} budget={budget} />}
           </>
         )}
         {error && (

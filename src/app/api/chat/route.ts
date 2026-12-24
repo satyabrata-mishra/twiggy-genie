@@ -14,6 +14,7 @@ import { dishesShown } from "@/lib/genie/dishes";
 import { gateEventsFromUIMessages, userTexts } from "@/lib/genie/gate";
 import { replyLanguage } from "@/lib/genie/language";
 import { genieInstructions } from "@/lib/genie/prompt";
+import { withoutThinking } from "@/lib/genie/thinking";
 import { connectGenieTools } from "@/lib/genie/tools";
 
 export const runtime = "nodejs";
@@ -35,6 +36,9 @@ export async function POST(req: Request) {
   }
   messages = messages.slice(-MAX_HISTORY);
   while (messages.length > 1 && messages[0].role !== "user") messages = messages.slice(1);
+
+  // A leaked tag in the history would teach the next model to write one too.
+  messages = messages.map((m) => (m.role === "assistant" ? { ...m, parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: withoutThinking(p.text) } : p)) } : m));
 
   const actor = { userId: me.user.id, profile: me.profile };
   const events = gateEventsFromUIMessages(messages);
@@ -69,7 +73,7 @@ export async function POST(req: Request) {
     }).pipeThrough(
       appendSettled(async (reply) => {
         try {
-          return req.signal.aborted ? null : await settleClaim(reply, { actor, genie, cartItems: cart.items.length, language });
+          return req.signal.aborted ? null : await settleClaim(withoutThinking(reply), { actor, genie, cartItems: cart.items.length, language });
         } finally {
           void genie.close(); // only now: settling may still need the tools
         }

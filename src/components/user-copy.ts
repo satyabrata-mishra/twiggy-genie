@@ -1,3 +1,5 @@
+import { withoutThinking } from "@/lib/genie/thinking";
+
 /**
  * Server messages are written for the AI model ("Call preview_order again…") and are part of the
  * MCP contract, so they stay as they are. This is what a person sees instead.
@@ -47,6 +49,7 @@ export const isRoutine = (code: string) => code.startsWith("AWAITING") || ROUTIN
 export const toYou = (text: string) =>
   text
     .replace(/\s*Tell the user\./g, "")
+    .replace(/^(.+) is in (.+), not (.+)\. Delivery takes about \d+ minutes\.$/, "$1 is in $2 and doesn't deliver to $3.")
     .replace(/^Total is above (₹\d+); the user must confirm this amount explicitly\.$/, "This order is above $1, so Genie will ask you to confirm it twice.")
     .replaceAll("the user's", "your")
     .replaceAll("the user is", "you're")
@@ -65,8 +68,8 @@ export const withoutIds = (text: string) => ID_PATTERNS.reduce((t, p) => t.repla
 
 const LETTERS: Record<string, string> = { क: "k", ग: "g", च: "ch", ज: "j", ट: "t", ड: "d", त: "t", द: "d", न: "n", प: "p", फ: "f", ब: "b", म: "m", र: "r", ल: "l", व: "v", श: "sh", स: "s", ह: "h" };
 
-/** Genie's words as a person should see them: no ids, and no English word that starts with one Hindi letter ("पrawn"). */
-export const tidyReply = (text: string) => withoutIds(text).replace(/(?<![\u0900-\u097F])([\u0915-\u0939])(?=[a-z]{2})/g, (c) => LETTERS[c] ?? c);
+/** Genie's words as a person should see them: no thinking, no ids, and no English word that starts with one Hindi letter ("पrawn"). */
+export const tidyReply = (text: string) => withoutIds(withoutThinking(text)).replace(/(?<![\u0900-\u097F])([\u0915-\u0939])(?=[a-z]{2})/g, (c) => LETTERS[c] ?? c);
 
 /** Null when there is no better wording than the caller's own. */
 export function userMessage(e: ServerError): string | null {

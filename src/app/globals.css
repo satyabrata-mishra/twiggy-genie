@@ -28,8 +28,25 @@
   --chili: #b8321f;
   --chili-soft: #fbe6e1;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+/* Dark if chosen in the account menu, or if the device is dark and nothing was chosen. */
+@custom-variant dark {
+  &[data-theme="dark"] {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:not([data-theme="light"]) {
+      @slot;
+    }
+  }
+}
+:root {
+  @variant dark {
     --bg: #0f1612;
     --surface: #18211b;
     --ink: #e9f0ea;

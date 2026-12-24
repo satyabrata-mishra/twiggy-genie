@@ -1,7 +1,7 @@
 "use client";
 
 import type { CartView } from "@/lib/commerce/cart";
-import { swapCost, yesTo, type Alternative, type Pending, type Summary } from "./confirmation";
+import { outOfArea, swapCost, yesTo, type Alternative, type Pending, type Summary } from "./confirmation";
 import { DishButton } from "./dish-button";
 import { Rating, type FactsById } from "./dish-facts";
 import { Check } from "./icons";
@@ -86,7 +86,7 @@ export function ConfirmActions({ pending, cart, settled, changed, onYes, onNo, o
     return (
       <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-muted">{cart?.items.length ? "This summary is out of date." : "Your cart is empty now."}</span>
-        {!!cart?.items.length && (
+        {!!cart?.items.length && !outOfArea(cart) && (
           <button onClick={onReview} className={btn.secondary}>
             Review ₹{cart.total}
           </button>

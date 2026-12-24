@@ -11,12 +11,13 @@ import { AppHeader } from "./app-header";
 import { AssistantsDialog } from "./assistants-dialog";
 import { CartPanel } from "./cart-panel";
 import { CartSheet } from "./cart-sheet";
-import { brokenItems, buttonTurn, finishedTools, isStatusUpdate, pendingPreview, spokenSummary, summaryIn, toolRunning, upToDate, unfinished, withoutHalfSentence, yesTo, type Alternative, type Preview } from "./confirmation";
+import { outOfArea, brokenItems, buttonTurn, finishedTools, isStatusUpdate, pendingPreview, spokenSummary, summaryIn, toolRunning, upToDate, unfinished, withoutHalfSentence, yesTo, type Alternative, type Preview } from "./confirmation";
 import { Composer } from "./composer";
 import { DishButton } from "./dish-button";
 import { factsInChat, Rating, type FactsById } from "./dish-facts";
 import { dishesFound, dishesNamed } from "./dish-options";
 import type { DishOption } from "@/lib/genie/dishes";
+import { NOT_YET } from "@/lib/genie/language";
 import { Flash } from "./flash";
 import { foodRules } from "./food-rules";
 import { ConfirmActions, OrderSummary } from "./order-summary";
@@ -293,7 +294,9 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
   }
   // Only what still applies: a warning goes away once the cart is fixed.
   const conflicts = saved?.warnings.filter((w) => cart?.warnings.includes(w)) ?? [];
-  const broken = brokenItems(cart);
+  // A restaurant in another city can't deliver any of it.
+  const away = outOfArea(cart);
+  const broken = away ? cart!.items : brokenItems(cart);
   const plainSaved = !!saved && !conflicts.length;
   useEffect(() => {
     if (!plainSaved) return;
@@ -337,7 +340,7 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
     changed: cartChanged,
     talking: working,
     onYes: () => answer(yesTo(pending).says),
-    onNo: () => answer("No, don't order yet"),
+    onNo: () => answer(NOT_YET),
     onReview: review,
   };
   const replyId = messages.filter((m) => !isStatusUpdate(m)).at(-1)?.id;
@@ -361,7 +364,7 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
   // Small screens: one line above the message box that opens the cart. An order on its way is named too.
   const orderLabel = order && `${activeOrderId ? "Order" : "Last order"}: ${STEP_LABEL[order.status].toLowerCase()}`;
   const barText = cart?.items.length
-    ? [`${cart.item_count} ${cart.item_count === 1 ? "item" : "items"}`, `₹${cart.total}`, activeOrderId ? orderLabel : `${cart.eta_minutes} min`].join(" · ")
+    ? [`${cart.item_count} ${cart.item_count === 1 ? "item" : "items"}`, `₹${cart.total}`, activeOrderId ? orderLabel : away ? "can't be delivered" : `${cart.eta_minutes} min`].join(" · ")
     : cartError
       ? "Your cart needs a look"
       : orderLabel;
@@ -445,7 +448,7 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
               const ask = m.id === replyId ? confirm : null;
               // Dishes Genie offers without picking one can be tapped, in the latest reply only.
               const found = m.id === replyId && !working && !summary && m.role === "assistant" ? dishesFound(m) : [];
-              const text = m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+              const text = m.parts.flatMap((p) => (p.type === "text" ? [tidyReply(p.text)] : [])).join("\n");
               const inList = found.length > 0 && text.split("\n").some((l) => /^\s*(?:[-*•]|\d+\.)\s/.test(l) && dishesNamed(l, found).length > 0);
               return m.role === "user" ? (
                 <div key={m.id} className="ml-auto w-fit max-w-[min(85%,40rem)] rounded-2xl rounded-br-sm bg-leaf px-4 py-2 text-leaf-ink">
@@ -519,11 +522,11 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
                 <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${warnBox}`}>
                   <p className="min-w-0 flex-1 basis-48">
                     Profile saved, but check your cart.{" "}
-                    {broken.length ? `${broken.map((i) => i.name).join(", ")} ${broken.length === 1 ? "no longer fits" : "no longer fit"} your food rules.` : conflicts.map(toYou).join(" ")}
+                    {broken.length && !away ? `${broken.map((i) => i.name).join(", ")} ${broken.length === 1 ? "no longer fits" : "no longer fit"} your food rules.` : conflicts.map(toYou).join(" ")}
                   </p>
                   {broken.length > 0 && (
                     <button disabled={cartBusy || working} onClick={removeBroken} className={btn.secondary}>
-                      Remove {broken.length === 1 ? "it" : "them"}
+                      {away ? "Empty cart" : broken.length === 1 ? "Remove it" : "Remove them"}
                     </button>
                   )}
                 </div>

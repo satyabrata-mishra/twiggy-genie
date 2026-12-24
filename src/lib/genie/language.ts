@@ -17,6 +17,14 @@ export const ORDER_PLACED: Record<Language, (restaurant: string, minutes: number
   Hindi: (r, m) => `ऑर्डर हो गया! ${r} से आपका खाना लगभग ${m} मिनट में पहुँच जाएगा।`,
 };
 
+/** What the "Not yet" button sends, and the answer. Code writes it: a backup model answered a Hinglish chat in English. */
+export const NOT_YET = "No, don't order yet";
+export const NOT_ORDERED: Record<Language, string> = {
+  English: "Okay, I haven't placed this order. Your cart is still here. Want to change something?",
+  Hinglish: "Theek hai, order nahi kiya. Aapka cart waisa hi hai. Kuch badalna hai?",
+  Hindi: "ठीक है, ऑर्डर नहीं किया। आपका कार्ट वैसा ही है। कुछ बदलना है?",
+};
+
 // Common Hindi words that aren't English words. "do", "me", "main" and "hot" are left out on purpose.
 const HINGLISH =
   /\b(kuch|kuchh|hai|hain|chahiye|khana|khaana|mujhe|mera|meri|haan|nahi|nahin|karo|kardo|kya|kahan|kitna|kitne|jaldi|halka|teekha|tikha|accha|acha|theek|thik|bhook|aur|wala|wali|sasta|bhej|bhejo|mangwa|mangao|chalo|bhai|yaar|liye)\b/i;

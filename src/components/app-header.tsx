@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import { ThemeSwitch } from "./theme-switch";
 
 const MENU = "account-menu";
 const item = "flex min-h-11 w-full items-center rounded-lg px-3 text-left hover:bg-leaf-soft disabled:opacity-50";
@@ -59,6 +60,8 @@ export function AppHeader({ name, rules, aloud, onNewChat, onProfile, onAloud, o
         <button {...pick(onProfile)}>Food profile</button>
         <button {...pick(onAloud)}>{aloud ? "Stop reading replies aloud" : "Read replies aloud"}</button>
         <button {...pick(onAssistants)}>Connected assistants</button>
+        <p className="px-3 pt-2 pb-1 text-sm text-muted">Theme</p>
+        <ThemeSwitch />
         <button {...pick(onLogout)}>Log out</button>
       </div>
     </header>

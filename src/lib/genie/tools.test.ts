@@ -67,6 +67,12 @@ describe("genie tools", () => {
     await genie.close();
   });
 
+  it("answers \"Not yet\" itself, in the chat's language", async () => {
+    const after = (items: number) => prepareGenieStep([{ kind: "user", text: "kuch teekha chahiye" }, { kind: "user", text: "No, don't order yet" }], items)({ stepNumber: 0 }) as { model: { doGenerate: () => Promise<{ content: { text: string }[] }> } } | undefined;
+    expect((await after(1)!.model.doGenerate()).content[0].text).toMatch(/^Theek hai, order nahi kiya/);
+    expect(after(0)).toBeUndefined();
+  });
+
   it("starts with a search when the user will take anything, and only then", () => {
     const first = (text: string, items = 0, offered = false, stepNumber = 0) =>
       !!(prepareGenieStep([{ kind: "user", text }], items, offered)({ stepNumber }) as { model?: unknown } | undefined)?.model;
@@ -106,6 +112,18 @@ describe("genie tools", () => {
     const pune = (dishes as { id: string; restaurant_id: string }[]).find((d) => d.restaurant_id === "R041")!; // Pune
     expect((await exec(genie, "add_to_cart", { dish_id: pune.id })).error?.code).toBe("OUT_OF_AREA");
     expect((await exec(genie, "add_to_cart", { dish_id: "D0001" })).item_count).toBe(1);
+    await genie.close();
+  });
+
+  it("doesn't order a cart left over from another city, even after a yes", async () => {
+    const { genie, events, actor } = await setup();
+    await exec(genie, "add_to_cart", { dish_id: "D0001" });
+    events.push({ kind: "user", text: "Yes, place it" });
+    const moved = await connectGenieTools({ ...actor, profile: { ...actor.profile, city: "Delhi" } }, events);
+    expect((await exec(moved, "place_order", {})).error?.code).toBe("OUT_OF_AREA");
+    expect((await exec(moved, "preview_order", {})).error?.code).toBe("OUT_OF_AREA");
+    expect((await exec(genie, "place_order", {})).status).toBe("PLACED"); // the same yes, at home
+    await moved.close();
     await genie.close();
   });
 

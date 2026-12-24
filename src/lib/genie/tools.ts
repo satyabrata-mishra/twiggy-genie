@@ -3,7 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 import { buildMcpServer } from "@/lib/mcp/server";
-import { getDish, getRestaurant, type Actor } from "@/lib/commerce";
+import { getDish, getRestaurant, viewCart, type Actor } from "@/lib/commerce";
 import { compactForModel } from "./compact";
 import { dishesIn, type DishOption } from "./dishes";
 import { decidePlaceOrder, previewEvent, userTexts, type GateEvent } from "./gate";
@@ -85,6 +85,12 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
     return out;
   }
 
+  /** The cart can be left over from the city the user lived in before. Other MCP clients may order it, Genie doesn't. */
+  async function cartElsewhere() {
+    const [item] = (await viewCart(actor)).items;
+    return item ? otherCity(actor, item.dish_id) : null;
+  }
+
   const tools: ToolSet = {};
   for (const t of mcpTools) {
     tools[t.name] = dynamicTool({
@@ -95,6 +101,12 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
       execute: async (input) => {
         const args = { ...((input ?? {}) as Record<string, unknown>) };
         if (t.name === "add_to_cart") args.dish_id = cleanDishId(args.dish_id);
+
+        const stuck = t.name === "place_order" || t.name === "preview_order" ? await cartElsewhere() : null;
+        if (stuck) {
+          calls.push({ name: t.name, input: args, ok: false, code: "OUT_OF_AREA", ms: 0 });
+          return { error: { code: "OUT_OF_AREA", message: `The cart is from ${stuck}, which doesn't deliver to ${actor.profile.city}. Nothing was ordered. Tell the user, and offer to find something in ${actor.profile.city} instead.` } };
+        }
 
         if (t.name === "place_order") {
           // ORDER GATE (code, not prompt): see gate.ts
@@ -134,7 +146,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
         }
         // Every cart change gets a fresh preview automatically. Left to the prompt, the
         // model sometimes asked "shall I place it?" with no preview behind the question.
-        if (t.name === "add_to_cart" && ((out as { item_count?: number }).item_count ?? 0) > 0) {
+        if (t.name === "add_to_cart" && ((out as { item_count?: number }).item_count ?? 0) > 0 && !(await cartElsewhere())) {
           const preview = await callMcp("preview_order", {});
           const ev = previewEvent(preview);
           if (ev) events.push(ev);
