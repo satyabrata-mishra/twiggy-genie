@@ -1,3 +1,5 @@
+import { minutesLeft } from "@/lib/commerce/status";
+
 export const STEP_LABEL: Record<string, string> = {
   PLACED: "Placed",
   ACCEPTED: "Accepted",
@@ -31,6 +33,5 @@ export const isActive = (o: OrderView) => o.status !== "DELIVERED" && o.status !
  */
 export function arrival(o: Pick<OrderView, "eta_minutes" | "placed_at" | "estimated_delivery_at">, secondsLeft: number) {
   const total = (Date.parse(o.estimated_delivery_at) - Date.parse(o.placed_at)) / 1000;
-  const share = total > 0 ? Math.min(1, secondsLeft / total) : 0;
-  return { minutes: Math.max(1, Math.ceil(o.eta_minutes * share)), faster: total < o.eta_minutes * 60 * 0.9 };
+  return { minutes: minutesLeft(o, secondsLeft), faster: total < o.eta_minutes * 60 * 0.9 };
 }

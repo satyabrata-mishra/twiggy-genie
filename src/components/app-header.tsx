@@ -1,5 +1,7 @@
 "use client";
 
+import { useRef } from "react";
+
 const MENU = "account-menu";
 const item = "flex min-h-11 w-full items-center rounded-lg px-3 text-left hover:bg-leaf-soft disabled:opacity-50";
 
@@ -17,7 +19,16 @@ type Props = {
 
 export function AppHeader({ name, rules, aloud, onNewChat, onProfile, onAloud, onAssistants, onLogout }: Props) {
   // A native popover: closes on Escape or a click outside, and gives focus back.
-  const pick = (onClick: () => void) => ({ onClick, popoverTarget: MENU, popoverTargetAction: "hide" as const, className: item });
+  // The menu button takes focus first: a dialog gives it back to whatever had it, and the menu item will be gone.
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const pick = (action: () => void) => ({
+    onClick: () => {
+      menuRef.current?.focus();
+      action();
+    },
+    popoverTarget: MENU, popoverTargetAction: "hide" as const,
+    className: item,
+  });
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 lg:h-16">
       <p className="shrink-0 font-display text-heading text-leaf">Twiggy Genie</p>
@@ -25,7 +36,7 @@ export function AppHeader({ name, rules, aloud, onNewChat, onProfile, onAloud, o
         onClick={onProfile}
         aria-label={`Your food rules: ${rules.join(", ")}. Change them`}
         title={rules.join(" · ")}
-        className="flex min-h-11 min-w-0 items-center text-left text-sm"
+        className="flex min-h-11 min-w-0 items-center text-left text-sm tight:hidden"
       >
         <span className="truncate rounded-full bg-leaf-soft px-3 py-2 hover:underline">{rules.join(" · ")}</span>
       </button>
@@ -35,14 +46,14 @@ export function AppHeader({ name, rules, aloud, onNewChat, onProfile, onAloud, o
             New chat
           </button>
         )}
-        <button popoverTarget={MENU} aria-label="Account menu" className="grid size-11 place-items-center rounded-full">
+        <button ref={menuRef} popoverTarget={MENU} aria-label="Account menu" className="grid size-11 place-items-center rounded-full">
           <span className="grid size-9 place-items-center rounded-full border border-line-strong bg-surface font-medium">{name.trim().charAt(0).toUpperCase()}</span>
         </button>
       </div>
       <div
         id={MENU}
         popover="auto"
-        className="fixed inset-auto top-14 right-[max(1rem,calc((100vw-var(--shell))/2+1rem))] m-0 w-60 rounded-2xl border border-line bg-surface p-2 text-ink shadow-overlay"
+        className="fixed inset-auto top-14 right-[max(1rem,calc((100vw-var(--shell))/2+1rem))] m-0 w-[min(15rem,calc(100vw-2rem))] rounded-2xl border border-line bg-surface p-2 text-ink shadow-overlay"
       >
         {onNewChat && <button {...pick(onNewChat)}>New chat</button>}
         <button {...pick(onProfile)}>Food profile</button>

@@ -43,11 +43,11 @@ export function ProfileDialog({ profile, onClose, onSaved }: { profile: ProfileF
               {error}
             </p>
           )}
-          <div className="mt-6 flex justify-end gap-2">
+          <div className="mt-6 flex flex-wrap justify-end gap-2">
             <button type="button" onClick={close} className={btn.quiet}>
               Cancel
             </button>
-            <button disabled={busy} className={btn.primary}>
+            <button disabled={busy} onClick={() => !form.allergens && setAllergyError(ALLERGY_ERROR)} className={btn.primary}>
               Save profile
             </button>
           </div>

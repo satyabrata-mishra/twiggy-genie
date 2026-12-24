@@ -83,6 +83,22 @@ describe("search_restaurants", () => {
     }
   });
 
+  it("gives the reason for each dish when several are asked for", async () => {
+    const rohan = await actor({ diet: "jain", allergens: [], city: "Mumbai", budget: 500 });
+    for (const query of ["pav bhaji, rasmalai", "pav bhaji and rasmalai", "pav bhaji rasmalai"]) {
+      const r = await searchRestaurants(rohan, { query, max_price: 500, veg_only: true }, NOON);
+      expect(r.total_matches).toBe(0);
+      expect(r.hidden_for_safety.count).toBeGreaterThan(0);
+      expect(r.closest_options!.reason).toMatch(/pav bhaji" exists.*Jain-friendly/i);
+    }
+    const both = await searchRestaurants(rohan, { query: "pav bhaji, rasmalai" }, NOON);
+    expect(both.closest_options!.reason).toMatch(/No dish matches "rasmalai" in Mumbai/);
+    // One of the two is fine: it is offered, and the other still gets its reason.
+    const mixed = await searchRestaurants(rohan, { query: "pav bhaji, rava upma" }, NOON);
+    expect(mixed.closest_options!.reason).toMatch(/pav bhaji" exists/);
+    expect(mixed.closest_options!.restaurants[0].top_dishes[0].name).toMatch(/Rava Upma/);
+  });
+
   it("offers the closest safe options, with the reason, when nothing matches", async () => {
     // Allergy: every prawn dish is hidden, so the alternatives must be shellfish-free.
     const kavya = await actor({ diet: "nonveg", allergens: ["shellfish"], city: "Chennai" });
@@ -100,6 +116,16 @@ describe("search_restaurants", () => {
     // Without the allergy the same search blames the filters, not safety.
     const free = await searchRestaurants(await actor({ diet: "nonveg", allergens: [], city: "Chennai" }), { query: "prawn curry", max_price: 5 }, NOON);
     expect((free as { closest_options?: { reason: string } }).closest_options!.reason).not.toMatch(/unsafe/);
+
+    // A peanut allergy and "peanut chikki": another sweet, not a curry. In budget, and not three sizes of one dish.
+    const sweet = await searchRestaurants(await actor({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 400 }), { query: "peanut chikki" }, NOON);
+    expect(sweet.closest_options!.reason).toMatch(/contains peanut.*other Desserts dishes/);
+    for (const r of sweet.closest_options!.restaurants) {
+      expect(r.cuisine).toBe("Desserts");
+      expect(r.top_dishes[0].price).toBeLessThanOrEqual(400);
+      for (const d of r.top_dishes) expect(d.allergens).not.toContain("peanut");
+    }
+    expect(new Set(sweet.closest_options!.restaurants[0].top_dishes.map((d) => d.name.replace(/ \(.*/, ""))).size).toBeGreaterThan(1);
 
     // An impossible limit: say it's the limit, not the dish.
     const a = await actor({ diet: "veg", city: "Bengaluru" });

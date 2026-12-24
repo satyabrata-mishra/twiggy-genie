@@ -13,7 +13,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       ref={ref}
       onClose={onClose}
       aria-label={title}
-      className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-2xl border border-line bg-surface p-4 text-ink shadow-overlay lg:p-5 backdrop:bg-black/50"
+      className="m-auto w-[min(32rem,calc(100vw-min(2rem,10vw)))] rounded-2xl border border-line bg-surface p-[min(1rem,5vw)] text-ink shadow-overlay lg:p-5 backdrop:bg-black/50"
     >
       <h2 className="mb-4 font-display text-heading">{title}</h2>
       {children(() => ref.current?.close())}

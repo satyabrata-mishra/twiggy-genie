@@ -25,6 +25,16 @@ export function simSecondsPerMinute(): number {
   return Number.isFinite(v) && v > 0 ? v : 4;
 }
 
+/**
+ * Delivery minutes still to go. Demo orders run faster than real time, so the time left is a share
+ * of the promised ETA: it starts there and counts down. The tracking card and Genie both use this.
+ */
+export function minutesLeft(o: { eta_minutes: number; placed_at: string; estimated_delivery_at: string }, secondsLeft: number): number {
+  const total = (Date.parse(o.estimated_delivery_at) - Date.parse(o.placed_at)) / 1000;
+  const share = total > 0 ? Math.min(1, secondsLeft / total) : 0;
+  return Math.max(1, Math.ceil(o.eta_minutes * share));
+}
+
 type Timed = { placedAt: Date; prepMinutes: number; travelMinutes: number; cancelledAt: Date | null };
 
 export function timeline(o: Timed): { status: (typeof STATUSES)[number]; at: Date }[] {

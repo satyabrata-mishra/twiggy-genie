@@ -4,6 +4,9 @@
  * allergen lists and safety receipts are redundant for the model — dropping them
  * cuts tokens ~4×, which matters for latency, cost and rate limits.
  */
+import { minutesLeft } from "@/lib/commerce/status";
+import type { Language } from "./language";
+
 type Obj = Record<string, unknown>;
 type Dish = { dish_id: string; name: string; price: number; spice_level: number; eta_minutes: number; rating: number; veg_type: string };
 
@@ -26,7 +29,17 @@ function secondYesReason(o: Obj): string | null {
   return null;
 }
 
-export function compactForModel(tool: string, out: unknown): unknown {
+/** A new order has its full ETA. Asked about later, an order on its way has only the time left, and a finished one has none. */
+function arrivesIn(tool: string, o: Obj) {
+  if (tool === "place_order") return { eta_minutes: o.eta_minutes };
+  if (o.status === "DELIVERED" || o.status === "CANCELLED") return {};
+  return { arrives_in_minutes: minutesLeft(o as Parameters<typeof minutesLeft>[0], o.seconds_remaining as number) };
+}
+
+/** The rule is in the prompt too, but next to English tool text the models drifted into English. */
+const sayItIn = (language: Language) => (language === "English" ? {} : { reply_language: `${language}, every sentence. Copy dish and restaurant names exactly as written here, in English letters: the app turns them into buttons` });
+
+export function compactForModel(tool: string, out: unknown, language: Language = "English"): unknown {
   if (!out || typeof out !== "object") return out;
   const o = out as Obj;
   if ("error" in o) return o; // errors are short and the code matters
@@ -41,9 +54,10 @@ export function compactForModel(tool: string, out: unknown): unknown {
         ...(gone ? { restaurant_unavailable: gone.reason } : {}),
         restaurants: rs.slice(0, 6).map(restaurant), // whatever limit the model asked for
         ...(rs.length ? { next: "If the request had any detail (dish, cuisine, diet, meal type, price, time), call add_to_cart now with the best match. Don't list options. List 2-3 only if it had no detail at all, or if they asked what is available." } : {}),
-        ...(closest ? { closest_options: { reason: closest.reason, restaurants: closest.restaurants.map(restaurant) } } : {}),
+        ...(closest ? { closest_options: { reason: closest.reason, restaurants: closest.restaurants.map(restaurant), how_to_say_it: "Give the reason as a person would, in one short sentence. Never mention a server, tools, or hidden or unsafe items." } } : {}),
         ...(hidden?.count ? { hidden_for_safety: hidden.count, e_g: hidden.examples.slice(0, 2).map((e) => `${e.dish}: ${e.reasons[0]}`) } : {}),
         ...(o.closed_restaurants_skipped ? { closed_skipped: o.closed_restaurants_skipped } : {}),
+        ...sayItIn(language),
       };
     }
     case "get_menu": {
@@ -96,7 +110,7 @@ export function compactForModel(tool: string, out: unknown): unknown {
         status: o.status,
         restaurant: (o.restaurant as Obj).name,
         total: o.total,
-        eta_minutes: o.eta_minutes,
+        ...arrivesIn(tool, o),
         can_cancel: o.can_cancel,
         ...(tool === "place_order"
           ? { note: "DONE: the user said yes and this order is placed. Say so and when it arrives, in one sentence. Do NOT ask them to confirm anything, and do NOT write the order_id." }

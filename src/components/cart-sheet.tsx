@@ -26,7 +26,7 @@ export function CartSheet({ onClose, children }: { onClose: () => void; children
       aria-label="Your cart and latest order"
       className="sheet mx-auto mt-auto mb-0 max-h-[85dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-bg text-ink shadow-overlay backdrop:bg-black/50"
     >
-      <div className="px-4 pb-6">
+      <div className="px-[min(1rem,5vw)] pb-6">
         <div className="sticky top-0 z-10 flex justify-end bg-bg py-2">
           <button onClick={() => ref.current?.close()} className={btn.quiet}>
             Close

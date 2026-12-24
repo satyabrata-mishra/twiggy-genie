@@ -170,7 +170,8 @@ export function AuthForm() {
             {error}
           </p>
         )}
-        <button disabled={busy} className={`w-full ${btn.primary}`}>
+        {/* On click, before the browser's own checks: those stop at the first empty box and would hide this one. */}
+        <button disabled={busy} onClick={() => signup && step === 2 && !profile.allergens && setAllergyError(ALLERGY_ERROR)} className={`w-full ${btn.primary}`}>
           {busy ? "One moment…" : !signup ? "Log in" : step === 1 ? "Continue" : "Create account"}
         </button>
         <button

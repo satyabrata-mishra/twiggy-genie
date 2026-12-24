@@ -1,11 +1,14 @@
 import type { UIMessageChunk } from "ai";
+import { viewCart, type Actor } from "@/lib/commerce";
 import type { Language } from "./language";
-import type { ToolCallLog } from "./tools";
+import { withoutSize, type DishOption } from "./dishes";
+import type { GenieTools, ToolCallLog } from "./tools";
 
 /**
  * The model sometimes said "I've added it to your cart. Shall I place the order?" without
  * calling add_to_cart. No order could follow (the gate needs a preview), but it isn't true.
- * Code knows what is in the cart, so code corrects it.
+ * Code knows what is in the cart. If the reply clearly names one dish that a search returned,
+ * code adds it, so the reply becomes true. Otherwise code corrects the reply.
  */
 const NOTE: Record<Language, string> = {
   English: "Correction: your cart is still empty. Tell me which dish you'd like and I'll add it.",
@@ -13,30 +16,124 @@ const NOTE: Record<Language, string> = {
   Hindi: "सुधार: आपका कार्ट अभी खाली है। बताइए कौन सी डिश चाहिए, मैं जोड़ दूँगा।",
 };
 
-const SAYS_ADDED = /\b(i['’]?ve|i have|i['’]?ll|i will|i['’]?m) (now |just |already )?(add|put)(ed|ding|ing)?\b[^.?!\n]*\bcart\b|\b(added|is now|are now|is|are) (in|to) your cart\b|\bcart mein\b[^.?!\n]*\b(diya|di|diye|gaya|gayi)\b|कार्ट में[^।?!\n]*(दिया|दी|गया|गई)/i;
+/** Genie offered several dishes, then asked to order. Nothing was claimed, but a yes would mean nothing. */
+const WHICH: Record<Language, string> = {
+  English: "Which one would you like?",
+  Hinglish: "Inmein se kaunsi dish chahiye?",
+  Hindi: "इनमें से कौन सी डिश चाहिए?",
+};
+
+const SAYS_ADDED = /\b(i['’]?ve|i have|i['’]?ll|i will|i['’]?m) (now |just |already )?(add|put)(ed|ding|ing)?\b[^.?!\n]*\bcart\b|\b(added|is now|are now|is|are) (in|to) your cart\b|\bcart (?:mein|me|main)\b[^.?!\n]*\b(diya|di|diye|gaya|gayi)\b|कार्ट में[^।?!\n]*(दिया|दी|गया|गई)/i;
 const ASKS_TO_ORDER = /\b(place|confirm) (the|this|your|it|an)\b[^.?!\n]*\?|\border kar (doon|du|dun)\b|ऑर्डर कर दूँ/i;
+const CONDITIONAL = /\b(if|once|when|let me know|tell me|which)\b[^\n]*\bi(['’]?ll| will)\b|\bi(['’]?ll| will)\b[^\n]*\b(if|once|when)\b/i; // "Tell me which one and I'll add it"
 const OFFERS_TO_ADD = /\badd\b[^.?!\n]*\?/i; // "Shall I add one and place the order?" claims nothing
 
 /** The correction to append, or null when the reply is true or makes no claim. */
 export function emptyCartNote(reply: string, turn: { cartItems: number; calls: ToolCallLog[]; language: Language }): string | null {
   if (turn.cartItems > 0 || turn.calls.some((c) => c.ok && (c.name === "add_to_cart" || c.name === "place_order"))) return null;
-  const sentences = reply.replace(/[\u00a0\u2009\u202f]/g, " ").split(/(?<=[.!?।])\s+|\n+/);
-  const claims = sentences.some((s) => (SAYS_ADDED.test(s) && !s.trim().endsWith("?")) || (ASKS_TO_ORDER.test(s) && !OFFERS_TO_ADD.test(s)));
-  return claims ? NOTE[turn.language] : null;
+  return claimsIn(reply) ? NOTE[turn.language] : null;
 }
 
-/** Streams the reply unchanged and, if it needs one, adds the correction as a last paragraph. */
-export function appendNote(noteFor: (reply: string) => string | null): TransformStream<UIMessageChunk, UIMessageChunk> {
+/** The sentences that say a dish is in the cart, or else those that ask to place the order. */
+function claimsIn(reply: string): { added: boolean; sentences: string[] } | null {
+  const all = reply.replace(/[\u00a0\u2009\u202f]/g, " ").split(/(?<=[.!?।])\s+|\n+/);
+  const added = all.filter((s) => SAYS_ADDED.test(s) && !s.trim().endsWith("?") && !CONDITIONAL.test(s));
+  if (added.length) return { added: true, sentences: added };
+  const asks = all.filter((s) => ASKS_TO_ORDER.test(s) && !OFFERS_TO_ADD.test(s));
+  return asks.length ? { added: false, sentences: asks } : null;
+}
+
+const plain = (s: string) => s.normalize("NFKC").replace(/[*_()]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+const phrase = (s: string) => `(?<![\\p{L}\\p{N}])${plain(s).replace(/[.*+?^${}|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`;
+const says = (text: string, s: string) => new RegExp(phrase(s), "u").test(text);
+
+/** Offers of several dishes that end in "shall I place the order?", with no claim that one was added. */
+export function offersSeveral(reply: string, found: GenieTools["found"]): boolean {
+  if (claimsIn(reply)?.added !== false) return false;
+  const text = plain(reply);
+  return new Set(found.now.map((d) => plain(d.name)).filter((n) => says(text, n))).size > 1;
+}
+
+/** The one dish the reply says it added, or null if there is any doubt about which one. */
+export function claimedDish(reply: string, found: GenieTools["found"]): { dish: DishOption; quantity: number } | null {
+  const claim = claimsIn(reply);
+  if (!claim) return null;
+  // Asking to order is a weaker sign than "I've added it", so it only counts for a fresh search.
+  const pool = claim.added ? [...found.now, ...found.earlier] : found.now;
+  const dishes = [...new Map(pool.map((d) => [d.dish_id, d])).values()];
+  const names = [...new Set(dishes.map((d) => plain(d.name)))].sort((a, b) => b.length - a.length); // "Dosa (Large)" before "Dosa"
+  const whole = plain(reply);
+  const said = plain(claim.sentences.join(" "));
+  for (const text of [said, whole]) {
+    let rest = text;
+    const named = names.filter((n) => {
+      if (!says(rest, n)) return false;
+      rest = rest.replace(new RegExp(phrase(n), "gu"), " ");
+      return true;
+    });
+    if (!named.length) continue; // "I've added it": look at the rest of the reply
+    if (named.length > 1) return null;
+    // Several restaurants may sell it. The restaurant or the price has to settle which one is meant.
+    let same = dishes.filter((d) => plain(d.name) === named[0]);
+    // It names a restaurant that doesn't sell exactly this: the size was left out, or something is wrong.
+    const there = dishes.filter((d) => says(whole, d.restaurant));
+    if (there.length && !same.some((d) => there.includes(d))) {
+      same = there.filter((d) => plain(withoutSize(d.name)) === named[0] && says(whole.replaceAll(",", ""), String(d.price)));
+    }
+    for (const fits of [(d: DishOption) => says(said, d.restaurant), (d: DishOption) => says(whole, d.restaurant), (d: DishOption) => says(whole.replaceAll(",", ""), String(d.price))]) {
+      if (same.length > 1 && same.some(fits)) same = same.filter(fits);
+    }
+    if (same.length !== 1) return null;
+    const n = phrase(named[0]);
+    const count = said.match(new RegExp(`\\b(?:add|added|put) (\\d{1,2}|two) (?:[x×] ?)?${n}|(?<![₹\\d])\\b(\\d{1,2}) ?[x×] ?${n}|${n} ?[x×] ?(\\d{1,2})\\b`, "u"));
+    const quantity = count?.slice(1).find(Boolean) ?? "1";
+    return { dish: same[0], quantity: quantity === "two" ? 2 : Number(quantity) };
+  }
+  return null;
+}
+
+export type Settled = { note: string } | { call: { toolCallId: string; input: { dish_id: string; quantity: number }; output: Record<string, unknown> } };
+
+/**
+ * Run once the reply is complete. The dish goes through Genie's own add_to_cart, so every diet,
+ * allergy, city and restaurant check applies, and the order still waits for the user's yes.
+ */
+export async function settleClaim(reply: string, turn: { actor: Actor; genie: GenieTools; cartItems: number; language: Language }): Promise<Settled | null> {
+  const note = emptyCartNote(reply, { ...turn, calls: turn.genie.calls });
+  if (!note || (await viewCart(turn.actor)).items.length) return null; // or they added something on screen meanwhile
+  const claimed = claimedDish(reply, turn.genie.found);
+  if (!claimed) return { note: offersSeveral(reply, turn.genie.found) ? WHICH[turn.language] : note };
+  const input = { dish_id: claimed.dish.dish_id, quantity: claimed.quantity };
+  const toolCallId = `claimed_${crypto.randomUUID()}`;
+  try {
+    const output = (await turn.genie.tools.add_to_cart.execute!(input, { toolCallId, messages: [] } as never)) as Record<string, unknown>;
+    return output.error ? { note } : { call: { toolCallId, input, output } };
+  } catch (e) {
+    console.error("[genie] could not add the claimed dish", e);
+    return { note };
+  }
+}
+
+/** Streams the reply unchanged, then adds the missing cart change or, failing that, the correction. */
+export function appendSettled(settle: (reply: string) => Promise<Settled | null>): TransformStream<UIMessageChunk, UIMessageChunk> {
   let reply = "";
+  let broken = false; // stopped or failed: leave the cart alone
   return new TransformStream({
-    transform(chunk, out) {
+    async transform(chunk, out) {
+      if (chunk.type === "error" || chunk.type === "abort") broken = true;
       if (chunk.type === "text-delta") reply += chunk.delta;
       if (chunk.type === "text-end") reply += "\n";
-      const note = chunk.type === "finish" ? noteFor(reply) : null;
-      if (note) {
+      const settled = chunk.type === "finish" && !broken ? await settle(reply) : null;
+      if (settled && "call" in settled) {
+        const { toolCallId, input, output } = settled.call;
+        out.enqueue({ type: "start-step" });
+        out.enqueue({ type: "tool-input-available", toolCallId, toolName: "add_to_cart", input, dynamic: true });
+        out.enqueue({ type: "tool-output-available", toolCallId, output, dynamic: true });
+        out.enqueue({ type: "finish-step" });
+      } else if (settled) {
         const id = "cart-note";
         out.enqueue({ type: "text-start", id });
-        out.enqueue({ type: "text-delta", id, delta: note });
+        out.enqueue({ type: "text-delta", id, delta: settled.note });
         out.enqueue({ type: "text-end", id });
       }
       out.enqueue(chunk);

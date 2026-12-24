@@ -1,7 +1,7 @@
 "use client";
 
 import type { CartView } from "@/lib/commerce/cart";
-import type { Alternative, Pending, Summary } from "./confirmation";
+import { swapCost, yesTo, type Alternative, type Pending, type Summary } from "./confirmation";
 import { DishButton } from "./dish-button";
 import { Rating, type FactsById } from "./dish-facts";
 import { Check } from "./icons";
@@ -13,6 +13,8 @@ export type ConfirmProps = {
   /** False while the cart is being re-read, so nobody confirms against an old one. */
   settled: boolean;
   changed: boolean;
+  /** Genie is still writing this reply. Only yes and no may cut it short. */
+  talking: boolean;
   onYes: () => void;
   onNo: () => void;
   onReview: () => void;
@@ -23,7 +25,7 @@ export function OrderSummary({ summary, facts, confirm, onSwap }: { summary: Sum
   const { preview: p, checks, alternatives } = summary;
   return (
     <div className="grid grid-cols-1 gap-3 pt-1 2xl:grid-cols-2 2xl:items-start 2xl:gap-6">
-      <section aria-label="Order summary" className="max-w-md rounded-2xl border border-line bg-bg p-4">
+      <section aria-label="Order summary" className="max-w-md rounded-2xl border border-line bg-bg p-[min(1rem,5vw)]">
         <ul className="space-y-1">
           {p.items.map((i) => (
             <li key={i.dish_id} className="flex justify-between gap-3 font-medium">
@@ -63,13 +65,13 @@ export function OrderSummary({ summary, facts, confirm, onSwap }: { summary: Sum
         )}
         {confirm && <ConfirmActions {...confirm} />}
       </section>
-      {confirm && !confirm.changed && alternatives.length > 0 && (
+      {confirm && !confirm.changed && !confirm.talking && alternatives.length > 0 && (
         <div className="max-w-md">
           <p className="text-sm text-muted">Or swap it for</p>
           <ul className="mt-2 space-y-2">
             {alternatives.map((a) => (
               <li key={a.dish_id}>
-                <DishButton dish={a} facts={facts[a.dish_id]} disabled={!confirm.settled} onPick={() => onSwap(a)} />
+                <DishButton dish={a} facts={facts[a.dish_id]} notes={[swapCost(p, a)]} disabled={!confirm.settled} onPick={() => onSwap(a)} />
               </li>
             ))}
           </ul>
@@ -77,12 +79,6 @@ export function OrderSummary({ summary, facts, confirm, onSwap }: { summary: Sum
       )}
     </div>
   );
-}
-
-function yesLabel({ preview: p, second }: Pending): string {
-  if (!second) return `Yes, place it · ₹${p.total}`;
-  // Same order as the gate: the large-order rule is the one it asks about first.
-  return p.high_value ? `Yes, ₹${p.total} is right` : `Yes, ₹${p.total - p.budget} over budget is fine`;
 }
 
 export function ConfirmActions({ pending, cart, settled, changed, onYes, onNo, onReview }: ConfirmProps) {
@@ -100,8 +96,8 @@ export function ConfirmActions({ pending, cart, settled, changed, onYes, onNo, o
   }
   return (
     <div className="mt-4 flex flex-wrap gap-2">
-      <button disabled={!settled} onClick={onYes} className={`flex-1 whitespace-nowrap ${btn.order}`}>
-        {yesLabel(pending)}
+      <button disabled={!settled} onClick={onYes} className={`flex-auto ${btn.order}`}>
+        {yesTo(pending).label}
       </button>
       <button onClick={onNo} className={btn.secondary}>
         Not yet

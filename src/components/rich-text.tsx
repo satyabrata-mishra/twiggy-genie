@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { tidyReply } from "./user-copy";
 
 /** Minimal, safe Markdown for chat: paragraphs, lists, **bold**, *italic*. HTML is never injected. */
 function inline(text: string): ReactNode[] {
@@ -28,7 +29,7 @@ export function RichText({ text, renderItem }: { text: string; renderItem?: (ite
     }
     list = [];
   };
-  for (const raw of text.split("\n")) {
+  for (const raw of tidyReply(text).split("\n")) {
     const line = raw.trim();
     const item = /^(?:[-*•]|\d+\.)\s+(.*)$/.exec(line);
     if (item) list.push(item[1]);

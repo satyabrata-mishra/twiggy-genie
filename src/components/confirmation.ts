@@ -2,6 +2,7 @@ import type { UIMessage } from "ai";
 import type { CartView } from "@/lib/commerce/cart";
 import type { DishView } from "@/lib/commerce/catalogue";
 import type { previewOrder } from "@/lib/commerce/orders";
+import { decidePlaceOrder, gateEventsFromUIMessages } from "@/lib/genie/gate";
 import type { ToolPart } from "./tool-trace";
 
 export type Preview = Awaited<ReturnType<typeof previewOrder>>;
@@ -29,12 +30,56 @@ export function pendingPreview(all: UIMessage[]): Pending | null {
   if (last?.role !== "assistant") return null;
   const output = finishedTools(last).at(-1)?.output;
   const direct = previewIn(output);
-  if (direct) return { preview: direct, second: false };
+  if (direct) {
+    // Genie may show the summary again after the first yes. The gate still counts that yes, so
+    // ask the gate what one more would do rather than going by which tool Genie called.
+    const placesNext = decidePlaceOrder([...gateEventsFromUIMessages(chat), { kind: "user", text: "yes" }]).allowed;
+    return { preview: direct, second: placesNext && !!(direct.high_value || direct.over_budget) };
+  }
   // The gate held the order: the summary is an earlier one.
   const code = (output as { error?: { code: string } } | undefined)?.error?.code;
   if (!code?.startsWith("AWAITING")) return null;
   const preview = chat.flatMap(finishedTools).map((p) => previewIn(p.output)).filter((p) => p !== null).at(-1);
   return preview ? { preview, second: code === "AWAITING_SECOND_CONFIRMATION" } : null;
+}
+
+/**
+ * A message that never got its reply, or a reply the user stopped (`stoppedId`). `retry` is false once
+ * the reply changed the cart or placed an order: asking again could do it twice.
+ */
+export function unfinished(all: UIMessage[], stoppedId: string | null): { retry: boolean } | null {
+  const last = all.filter((m) => !isStatusUpdate(m)).at(-1);
+  if (!last) return null;
+  const empty = last.role === "user" || !last.parts.some((p) => p.type === "dynamic-tool" || (p.type === "text" && p.text));
+  if (!empty && last.id !== stoppedId) return null;
+  const did = last.role === "assistant" && (last.parts as ToolPart[]).some((p) => p.type === "dynamic-tool" && (p.toolName === "add_to_cart" || p.toolName === "place_order"));
+  return { retry: !did };
+}
+
+/** A reply that was cut short keeps its whole sentences, not the half-written one. */
+export const withoutHalfSentence = (m: UIMessage): UIMessage => ({
+  ...m,
+  parts: m.parts.map((p) => (p.type === "text" && p.state === "streaming" ? { ...p, text: p.text.replace(/[^.!?।\n]*$/, ""), state: "done" as const } : p)),
+});
+
+/** True while a tool is still running, so the order on screen may be about to change. */
+export const toolRunning = (m: UIMessage | undefined) => !!m && (m.parts as ToolPart[]).some((p) => p.type === "dynamic-tool" && p.state.startsWith("input-"));
+
+/**
+ * The yes button, and the message a tap sends. When the gate will ask again, the first button
+ * must not promise to place the order. Every message has to read as a yes to the gate.
+ */
+export function yesTo({ preview: p, second }: Pending): { label: string; says: string } {
+  if (!second) return p.high_value || p.over_budget ? { label: `Continue · ₹${p.total}`, says: "Yes, continue" } : { label: `Yes, place it · ₹${p.total}`, says: "Yes, place it" };
+  // Same order as the gate: the large-order rule is the one it asks about first.
+  const words = p.high_value ? `Yes, ₹${p.total} is right` : `Yes, ₹${p.total - p.budget} over budget is fine`;
+  return { label: words, says: words };
+}
+
+/** What to know before a swap: the same quantity of the other dish may go over budget. */
+export function swapCost(p: Pick<Preview, "budget" | "items" | "delivery_fee">, to: { price: number }): string | null {
+  const over = to.price * (p.items[0]?.quantity ?? 1) + p.delivery_fee - p.budget;
+  return over > 0 ? `₹${over} over your ₹${p.budget} budget` : null;
 }
 
 const lines = (items: { dish_id: string; quantity: number }[]) => items.map((i) => `${i.dish_id}x${i.quantity}`).sort().join();
@@ -57,17 +102,24 @@ export const upToDate = (p: Preview, cart: CartView, profile: { address: string;
 export const sharedChecks = (items: { safe_because: string[] }[]) =>
   (items[0]?.safe_because ?? []).filter((r) => items.every((i) => i.safe_because.includes(r))).map((r) => r.replace("_", " "));
 
-type SearchOutput = { restaurants?: { name: string; is_open: boolean; top_dishes: DishView[] }[] };
+type SearchOutput = { restaurants?: { name: string; cuisine: string; is_open: boolean; top_dishes: DishView[] }[] };
 
-/** Up to two other dishes from the search behind this pick, from different restaurants when possible. */
+/**
+ * Up to two other dishes from the search behind this pick, from different restaurants when possible.
+ * A dessert is never offered in place of a meal, or a meal in place of a dessert.
+ */
 function alternativesTo(preview: Preview, search: SearchOutput | null): Alternative[] {
   if (!search?.restaurants || preview.items.length !== 1) return [];
   const chosen = preview.items[0];
+  const isDessert = (r?: { cuisine: string }) => r?.cuisine === "Desserts";
+  const from = search.restaurants.find((r) => r.name === preview.restaurant.name);
   const byRestaurant = search.restaurants
-    .filter((r) => r.is_open)
+    .filter((r) => r.is_open && (!from || isDessert(r) === isDessert(from)))
     .map((r) => r.top_dishes.filter((d) => d.dish_id !== chosen.dish_id).map((d) => ({ dish_id: d.dish_id, name: d.name, price: d.price, eta_minutes: d.eta_minutes, restaurant: r.name })));
-  const [first, rest] = [byRestaurant.flatMap((d) => d.slice(0, 1)), byRestaurant.flatMap((d) => d.slice(1))];
-  return [...first, ...rest].slice(0, 2);
+  const all = [...byRestaurant.flatMap((d) => d.slice(0, 1)), ...byRestaurant.flatMap((d) => d.slice(1))];
+  // Two different dishes if there are any. The same dish from elsewhere comes after them.
+  const different = all.filter((d, i) => all.findIndex((x) => x.name === d.name) === i);
+  return [...different, ...all.filter((d) => !different.includes(d))].slice(0, 2);
 }
 
 /** The order summary one reply ended with, or null. */

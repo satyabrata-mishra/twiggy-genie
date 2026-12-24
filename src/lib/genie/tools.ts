@@ -5,7 +5,9 @@ import type { JSONSchema7 } from "@ai-sdk/provider";
 import { buildMcpServer } from "@/lib/mcp/server";
 import { getDish, getRestaurant, type Actor } from "@/lib/commerce";
 import { compactForModel } from "./compact";
-import { decidePlaceOrder, previewEvent, type GateEvent } from "./gate";
+import { dishesIn, type DishOption } from "./dishes";
+import { decidePlaceOrder, previewEvent, userTexts, type GateEvent } from "./gate";
+import { replyLanguage } from "./language";
 
 /**
  * Genie talks to the SAME Twiggy MCP server that Claude Desktop uses — real MCP
@@ -16,7 +18,7 @@ import { decidePlaceOrder, previewEvent, type GateEvent } from "./gate";
  * things in code: the order gate in front of place_order, and an automatic
  * preview_order after every cart change.
  */
-export type GenieTools = { tools: ToolSet; close: () => Promise<void>; calls: ToolCallLog[] };
+export type GenieTools = { tools: ToolSet; close: () => Promise<void>; calls: ToolCallLog[]; found: { now: DishOption[]; earlier: DishOption[] } };
 export type ToolCallLog = { name: string; input: unknown; ok: boolean; code?: string; ms: number };
 
 /** Our errors are JSON; the SDK's own input-validation errors are plain text. */
@@ -59,7 +61,7 @@ function shortNullable(schema: JSONSchema7): JSONSchema7 {
   return { ...schema, properties } as JSONSchema7;
 }
 
-export async function connectGenieTools(actor: Actor, events: GateEvent[]): Promise<GenieTools> {
+export async function connectGenieTools(actor: Actor, events: GateEvent[], earlier: DishOption[] = []): Promise<GenieTools> {
   const server = buildMcpServer(actor);
   const [clientT, serverT] = InMemoryTransport.createLinkedPair();
   await server.connect(serverT);
@@ -67,6 +69,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[]): Prom
   await client.connect(clientT);
   const { tools: mcpTools } = await client.listTools();
   const calls: ToolCallLog[] = [];
+  const now: DishOption[] = []; // dishes this turn's searches returned
   let unavailable: string | null = null; // the restaurant they named can't serve them (this turn)
 
   async function callMcp(name: string, args: Record<string, unknown>) {
@@ -88,7 +91,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[]): Prom
       description: t.description,
       inputSchema: jsonSchema(shortNullable(t.inputSchema as JSONSchema7)),
       // The model gets a compact view; the UI/trace keep the full structured result.
-      toModelOutput: ({ output }) => ({ type: "json", value: compactForModel(t.name, output) as never }),
+      toModelOutput: ({ output }) => ({ type: "json", value: compactForModel(t.name, output, replyLanguage(userTexts(events))) as never }),
       execute: async (input) => {
         const args = { ...((input ?? {}) as Record<string, unknown>) };
         if (t.name === "add_to_cart") args.dish_id = cleanDishId(args.dish_id);
@@ -123,6 +126,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[]): Prom
         }
 
         const out = await callMcp(t.name, args);
+        if (t.name === "search_restaurants") now.push(...dishesIn(out));
         if (t.name === "search_restaurants") unavailable ??= (out as { restaurant_unavailable?: { reason: string } }).restaurant_unavailable?.reason ?? null;
         if (t.name === "preview_order") {
           const ev = previewEvent(out);
@@ -144,6 +148,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[]): Prom
   return {
     tools,
     calls,
+    found: { now, earlier },
     close: async () => {
       await client.close();
       await server.close();

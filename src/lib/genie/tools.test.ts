@@ -4,9 +4,10 @@ import { generateText, streamText, type UIMessage } from "ai";
 import dishes from "../../../data/dishes.json";
 import { createEvalUser, resolveToken } from "@/lib/auth/users";
 import { profileInputSchema } from "@/lib/auth/profile";
-import { fallbackFetch, GENIE_FALLBACK_MODELS, gateEventsFromUIMessages, genieModel, genieProviderOptions, genieStopWhen, MAX_STEPS, prepareGenieStep, retryBadToolCall } from "./agent";
+import { fallbackFetch, GENIE_FALLBACK_MODELS, genieModel, genieProviderOptions, genieStopWhen, MAX_STEPS, prepareGenieStep, retryBadToolCall } from "./agent";
 import { compactForModel } from "./compact";
-import type { GateEvent } from "./gate";
+import { gateEventsFromUIMessages, type GateEvent } from "./gate";
+import { settleClaim } from "./claims";
 import { cleanDishId, connectGenieTools, type GenieTools } from "./tools";
 
 let prev: string | undefined;
@@ -24,7 +25,7 @@ async function setup(budget = 1000) {
   const a = (await resolveToken(token, "api"))!;
   const events: GateEvent[] = [];
   const genie = await connectGenieTools({ userId: a.user.id, profile: a.profile }, events);
-  return { genie, events };
+  return { genie, events, actor: { userId: a.user.id, profile: a.profile } };
 }
 type Out = Record<string, unknown> & { error?: { code: string }; preview?: { confirmation_id: string }; status?: string };
 const exec = (g: GenieTools, name: string, input: unknown) =>
@@ -42,6 +43,46 @@ describe("genie tools", () => {
     // the model's id is irrelevant: the gate uses the one the user confirmed
     expect((await exec(genie, "place_order", { confirmation_id: "conf_123456" })).status).toBe("PLACED");
     await genie.close();
+  });
+
+  it("adds the dish Genie said it added, and still waits for a yes", async () => {
+    const { genie, events, actor } = await setup();
+    events.push({ kind: "user", text: "kuch teekha chahiye" });
+    await exec(genie, "search_restaurants", { query: "dosa" });
+    const d = genie.found.now[0];
+    const turn = { actor, genie, cartItems: 0, language: "Hinglish" as const };
+    expect(await settleClaim("Dish cart me add kar diya. Order kar doon?", turn)).toHaveProperty("note"); // no dish named
+    const settled = await settleClaim(`${d.name} from ${d.restaurant}, ₹${d.price}. Cart me add kar diya. Order kar doon?`, turn);
+    expect(settled).toMatchObject({ call: { input: { dish_id: d.dish_id, quantity: 1 }, output: { item_count: 1 } } });
+    expect((await exec(genie, "place_order", {})).error?.code).toBe("AWAITING_USER_CONFIRMATION");
+    expect(await settleClaim("Cart me add kar diya.", turn)).toBeNull(); // true by now
+    await genie.close();
+  });
+
+  it("corrects the reply when the server refuses the dish it claimed", async () => {
+    const { genie, actor } = await setup();
+    const bad = dishes.find((x) => (x as { dish_id?: string; id?: string }).dish_id === "D0010" || (x as { id?: string }).id === "D0010") as { name: string };
+    genie.found.now.push({ dish_id: "D0010", name: bad.name, price: 1, eta_minutes: 1, restaurant: "X", restaurant_id: "X" });
+    expect(await settleClaim(`I've added ${bad.name} to your cart.`, { actor, genie, cartItems: 0, language: "English" })).toHaveProperty("note");
+    await genie.close();
+  });
+
+  it("starts with a search when the user will take anything, and only then", () => {
+    const first = (text: string, items = 0, offered = false, stepNumber = 0) =>
+      !!(prepareGenieStep([{ kind: "user", text }], items, offered)({ stepNumber }) as { model?: unknown } | undefined)?.model;
+    expect(first("surprise me with something nice")).toBe(true);
+    expect(first("something spicy")).toBe(false);
+    expect(first("anything", 1)).toBe(false); // there is a cart to talk about
+    expect(first("anything", 0, true)).toBe(false); // dishes were already offered
+    expect(first("surprise me", 0, false, 1)).toBe(false); // the model answers
+  });
+
+  it("tells the model the time left, not the first estimate", () => {
+    const o = { order_id: "o", status: "OUT_FOR_DELIVERY", restaurant: { name: "R" }, total: 1, eta_minutes: 25, placed_at: new Date(0).toISOString(), estimated_delivery_at: new Date(145_000).toISOString(), seconds_remaining: 36 };
+    expect(compactForModel("track_order", o)).toMatchObject({ arrives_in_minutes: 7 });
+    expect(compactForModel("track_order", o)).not.toHaveProperty("eta_minutes");
+    expect(compactForModel("track_order", { ...o, status: "DELIVERED" })).not.toHaveProperty("arrives_in_minutes");
+    expect(compactForModel("place_order", o)).toMatchObject({ eta_minutes: 25 });
   });
 
   it("ignores acknowledgement flags set by the model", async () => {
@@ -72,6 +113,8 @@ describe("genie tools", () => {
     const { genie } = await setup();
     const found = await exec(genie, "search_restaurants", { query: "Spice House 7" });
     expect(JSON.stringify(compactForModel("search_restaurants", found))).toContain("no restaurant called Spice House 7");
+    expect(compactForModel("search_restaurants", found)).not.toHaveProperty("reply_language");
+    expect(compactForModel("search_restaurants", found, "Hinglish")).toHaveProperty("reply_language", expect.stringMatching(/^Hinglish, every sentence/));
     await exec(genie, "search_restaurants", { query: "" }); // a second search doesn't lift it
     expect((await exec(genie, "add_to_cart", { dish_id: "D0001" })).error?.code).toBe("RESTAURANT_UNAVAILABLE");
     await genie.close();
@@ -123,10 +166,15 @@ describe("agent helpers", () => {
     expect(placed([{ ...preview, highValue: true }, yes], 1)).toBe(false);
   });
 
-  it.each(["generate", "stream"])("a yes places one order and the model only writes the reply (%s)", async (mode) => {
+  it.each([
+    ["generate", "Yes, place it", 0],
+    ["stream", "Yes, place it", 0],
+    ["generate", "Yes, is it spicy?", 1],
+    ["stream", "Yes, is it spicy?", 1],
+  ])("a yes places one order, and only a question needs the model (%s, %s)", async (mode, yes, expected) => {
     const { genie, events } = await setup();
     await exec(genie, "add_to_cart", { dish_id: "D0001" });
-    events.push({ kind: "user", text: "Yes, place it" });
+    events.push({ kind: "user", text: yes });
     // A stand-in for Groq: counts requests and answers with plain text.
     let requests = 0;
     const spy = vi.fn(async (_u: unknown, init?: RequestInit) => {
@@ -138,13 +186,21 @@ describe("agent helpers", () => {
       return new Response(chunk({ role: "assistant", content: "Order ho gaya!" }, null) + chunk({}, "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
     });
     vi.stubEnv("GROQ_API_KEY", "test");
-    const options = { model: genieModel("m", spy as unknown as typeof fetch), prompt: "Yes, place it", tools: genie.tools, stopWhen: genieStopWhen, prepareStep: prepareGenieStep(events, 1), providerOptions: genieProviderOptions };
+    const options = { model: genieModel("m", spy as unknown as typeof fetch), prompt: yes, tools: genie.tools, stopWhen: genieStopWhen, prepareStep: prepareGenieStep(events, 1), providerOptions: genieProviderOptions };
     const text = mode === "generate" ? (await generateText(options)).text : await streamText(options).text;
     vi.unstubAllEnvs();
-    expect(text).toBe("Order ho gaya!");
-    expect(requests).toBe(1);
+    expect(text).toMatch(expected ? /^Order ho gaya!$/ : /^Your order from .+ is placed\. It should arrive in about \d+ minutes\.$/);
+    expect(requests).toBe(expected);
     expect(genie.calls.filter((c) => c.name === "place_order").map((c) => c.ok)).toEqual([true]);
     await genie.close();
+  });
+
+  it("leaves a failed order to the model, and confirms a placed one in the user's language", async () => {
+    const after = (output: unknown, text = "Yes, place it") =>
+      prepareGenieStep([{ kind: "user", text: "kuch teekha chahiye" }, { kind: "user", text }], 1)({ stepNumber: 1, steps: [{ toolResults: [{ toolName: "place_order", output }] }] }) as { model: { doGenerate: () => Promise<{ content: { text: string }[] }> } } | undefined;
+    expect(after({ error: { code: "CART_CHANGED" } })).toBeUndefined();
+    const reply = await after({ order_id: "ord_1", eta_minutes: 25, restaurant: { name: "One" } })!.model.doGenerate();
+    expect(reply.content[0].text).toBe("Order ho gaya! One se aapka khana lagbhag 25 minute mein pahunch jayega.");
   });
 
   it("keeps the last step for a reply, so a turn never ends in silence", () => {

@@ -62,7 +62,7 @@ export function ProfileFields({ value, allergyError, onChange }: { value: Profil
           </p>
         )}
       </fieldset>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 tight:grid-cols-1">
         <label className="text-sm font-medium">
           City
           <select className={inputCls} value={value.city} onChange={(e) => set({ city: e.target.value })}>

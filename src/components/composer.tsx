@@ -27,7 +27,7 @@ export function Composer({ inputRef, value, placeholder, working, dictation, onC
 
   return (
     <form
-      className="flex items-end gap-2"
+      className="flex items-end gap-2 tight:flex-wrap tight:justify-between"
       onSubmit={(e) => {
         e.preventDefault();
         onSend();
@@ -39,7 +39,7 @@ export function Composer({ inputRef, value, placeholder, working, dictation, onC
         aria-pressed={recording}
         disabled={dictation.state === "transcribing" || working}
         onClick={dictation.toggle}
-        className={`grid size-12 shrink-0 place-items-center rounded-full border disabled:opacity-50 ${recording ? "animate-pulse border-chili bg-chili-soft text-chili" : "border-line-strong hover:border-leaf"}`}
+        className={`grid size-12 shrink-0 tight:size-[56px] place-items-center rounded-full border disabled:opacity-50 ${recording ? "animate-pulse border-chili bg-chili-soft text-chili" : "border-line-strong hover:border-leaf"}`}
       >
         {recording ? (
           <Stop />
@@ -51,7 +51,7 @@ export function Composer({ inputRef, value, placeholder, working, dictation, onC
         ref={inputRef}
         rows={1}
         aria-label="Message Genie"
-        className="max-h-[7.625rem] min-w-0 flex-1 resize-none rounded-3xl border border-line-strong bg-bg px-4 py-[0.6875rem] leading-6 placeholder:truncate placeholder:text-muted"
+        className="max-h-[7.625rem] min-h-12 min-w-0 flex-1 resize-none tight:order-first tight:basis-full rounded-3xl border border-line-strong bg-bg px-4 py-[0.6875rem] leading-6 tight:rounded-2xl placeholder:truncate placeholder:text-muted"
         placeholder={recording ? "Listening…" : dictation.state === "transcribing" ? "Writing…" : placeholder}
         value={value}
         maxLength={1000}
@@ -64,14 +64,14 @@ export function Composer({ inputRef, value, placeholder, working, dictation, onC
         }}
       />
       {working ? (
-        <button type="button" onClick={onStop} aria-label="Stop" className="grid h-12 min-w-12 shrink-0 place-items-center rounded-full border border-line-strong font-medium sm:px-4">
+        <button type="button" onClick={onStop} aria-label="Stop" className="grid h-12 min-w-12 shrink-0 tight:h-[56px] tight:min-w-[56px] place-items-center rounded-full border border-line-strong font-medium sm:px-4">
           <span className="hidden sm:inline">Stop</span>
           <span className="sm:hidden">
             <Stop />
           </span>
         </button>
       ) : (
-        <button aria-label="Send" disabled={!value.trim()} className="grid h-12 min-w-12 shrink-0 place-items-center rounded-full bg-leaf font-medium text-leaf-ink disabled:opacity-50 sm:px-4">
+        <button aria-label="Send" disabled={!value.trim()} className="grid h-12 min-w-12 shrink-0 tight:h-[56px] tight:min-w-[56px] place-items-center rounded-full bg-leaf font-medium text-leaf-ink disabled:opacity-50 sm:px-4">
           <span className="hidden sm:inline">Send</span>
           <span className="sm:hidden">
             <ArrowUp />

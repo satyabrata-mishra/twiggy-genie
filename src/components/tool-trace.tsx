@@ -35,9 +35,9 @@ function summary(p: ToolPart): string {
       const hidden = (o.hidden_for_safety as { count: number } | undefined)?.count ?? 0;
       const gone = o.restaurant_unavailable as { name: string } | undefined;
       if (gone) return `${gone.name} isn't available${o.closest_options ? ", found other restaurants" : ""}`;
-      if (o.closest_options) return `No exact match${hidden ? ` you can safely have` : ""}, found the closest options`;
+      if (o.closest_options) return `No exact match${hidden ? " within your food rules" : ""}, found the closest options`;
       const found = `Found ${count(o.total_matches as number, "restaurant", "restaurants")}`;
-      return hidden ? `${found}, hid ${count(hidden, "unsafe dish", "unsafe dishes")}` : found;
+      return hidden ? `${found}, left out ${count(hidden, "dish", "dishes")} outside your food rules` : found;
     }
     case "get_menu":
       return `Read the menu at ${(o.restaurant as Any)?.name}: ${count((o.dishes as unknown[]).length, "dish", "dishes")} you can have`;
@@ -125,7 +125,7 @@ function HiddenDishes({ output }: { output: unknown }) {
   if (!hidden?.count) return null;
   return (
     <div className="my-2 rounded-lg bg-leaf-soft px-3 py-2 text-ink">
-      <p className="font-medium">Left out for your safety</p>
+      <p className="font-medium">Left out by your food rules</p>
       <ul className="mt-1 space-y-1">
         {hidden.examples.map((e, i) => (
           <li key={i}>

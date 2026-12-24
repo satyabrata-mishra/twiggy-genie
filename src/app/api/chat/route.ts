@@ -8,9 +8,10 @@ import {
 import { currentUser } from "@/lib/auth/session";
 import { usualFor, viewCart } from "@/lib/commerce";
 import { errorJson } from "@/lib/http";
-import { fallbackFetch, genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, gateEventsFromUIMessages } from "@/lib/genie/agent";
-import { appendNote, emptyCartNote } from "@/lib/genie/claims";
-import { userTexts } from "@/lib/genie/gate";
+import { fallbackFetch, genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep } from "@/lib/genie/agent";
+import { appendSettled, settleClaim } from "@/lib/genie/claims";
+import { dishesShown } from "@/lib/genie/dishes";
+import { gateEventsFromUIMessages, userTexts } from "@/lib/genie/gate";
 import { replyLanguage } from "@/lib/genie/language";
 import { genieInstructions } from "@/lib/genie/prompt";
 import { connectGenieTools } from "@/lib/genie/tools";
@@ -37,7 +38,7 @@ export async function POST(req: Request) {
 
   const actor = { userId: me.user.id, profile: me.profile };
   const events = gateEventsFromUIMessages(messages);
-  const genie = await connectGenieTools(actor, events);
+  const genie = await connectGenieTools(actor, events, dishesShown(messages));
 
   const cart = await viewCart(actor);
   const language = replyLanguage(userTexts(events));
@@ -47,9 +48,11 @@ export async function POST(req: Request) {
     messages: await convertToModelMessages(messages, { tools: genie.tools, ignoreIncompleteToolCalls: true }),
     tools: genie.tools,
     stopWhen: genieStopWhen,
-    prepareStep: prepareGenieStep(events, cart.items.length),
+    prepareStep: prepareGenieStep(events, cart.items.length, genie.found.earlier.length > 0),
     providerOptions: genieProviderOptions,
-    onFinish: () => void genie.close(),
+    // When the user stops a reply, or answers its order card early, the old turn must not go on.
+    abortSignal: req.signal,
+    onAbort: () => void genie.close(),
     onError: ({ error }) => {
       console.error("[genie]", error);
       void genie.close();
@@ -63,6 +66,14 @@ export async function POST(req: Request) {
         /rate limit|too large/i.test(String(e))
           ? "Genie has hit its model limit for the moment. Your cart is safe, so try again in a minute."
           : "Genie couldn't finish that reply. Check your cart, then try again.",
-    }).pipeThrough(appendNote((reply) => emptyCartNote(reply, { cartItems: cart.items.length, calls: genie.calls, language }))),
+    }).pipeThrough(
+      appendSettled(async (reply) => {
+        try {
+          return req.signal.aborted ? null : await settleClaim(reply, { actor, genie, cartItems: cart.items.length, language });
+        } finally {
+          void genie.close(); // only now: settling may still need the tools
+        }
+      }),
+    ),
   });
 }

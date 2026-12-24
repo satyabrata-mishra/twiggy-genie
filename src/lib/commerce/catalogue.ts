@@ -106,6 +106,21 @@ function matchesTokens(tokens: string[], dish: Dish, r: Restaurant, any = false)
   return any ? tokens.some((t) => hay.includes(t)) : tokens.every((t) => hay.includes(t));
 }
 
+/**
+ * "pav bhaji, rasmalai" asks for two dishes, and no dish has all of those words. Models don't
+ * always separate them, so without a comma or an "and", look for whole dish names in the words.
+ */
+async function dishesAskedFor(query = ""): Promise<string[]> {
+  const parts = query.split(/[,;/&+\n]|\b(?:and|or|aur|ya)\b/i).map((p) => p.trim()).filter((p) => parseQuery(p).tokens.length);
+  if (parts.length !== 1) return parts;
+  const words = new Set(parseQuery(query).tokens);
+  const names = new Set([...(await loadCatalogue()).dishes.values()].map((d) => d.name.replace(/ \([^)]*\)$/, "")));
+  return [...names].filter((n) => {
+    const t = parseQuery(n).tokens;
+    return t.length > 0 && t.every((w) => words.has(w));
+  });
+}
+
 type NamedRestaurant = { name: string; rest: string; id?: string; unavailable?: string };
 
 /**
@@ -262,26 +277,46 @@ export async function searchRestaurants(actor: Actor, f: SearchFilters, now = ne
   // dishes before the safety check, so look again with the words alone. Without this, someone
   // allergic to shellfish was told "there's no prawn curry" instead of why it was left out.
   let because = "";
+  let kind: string | undefined; // the cuisine of what they asked for
   if (strict.applied.query_terms.length) {
-    const words = await runSearch(actor, { query, include_closed: true }, now);
+    const inWords = (q?: string) => runSearch(actor, { query: q, include_closed: true }, now);
+    const words = await inWords(query);
     if (words.total_matches === 0 && words.hidden_for_safety.count > 0) {
       strict = { ...strict, hidden_for_safety: words.hidden_for_safety };
+      const from = words.hidden_for_safety.examples[0].restaurant;
+      kind = [...(await loadCatalogue()).restaurants.values()].find((r) => r.name === from && r.city === actor.profile.city)?.cuisine;
       because = `Dishes like this exist, but every one is unsafe for this user: ${words.hidden_for_safety.examples[0].reasons[0]} Tell the user that this is why, then offer these instead. `;
+    } else if (words.total_matches === 0) {
+      const each = await Promise.all((await dishesAskedFor(query)).map(async (name) => ({ name, ...(await inWords(name)) })));
+      const unsafe = each.filter((p) => p.total_matches === 0 && p.hidden_for_safety.count > 0);
+      const missing = each.filter((p) => p.total_matches === 0 && p.hidden_for_safety.count === 0);
+      if (unsafe.length) {
+        strict = {
+          ...strict,
+          hidden_for_safety: { count: unsafe.reduce((n, p) => n + p.hidden_for_safety.count, 0), examples: unsafe.flatMap((p) => p.hidden_for_safety.examples).slice(0, 5) },
+        };
+        because =
+          unsafe.map((p) => `"${p.name}" exists, but every one is unsafe for this user: ${p.hidden_for_safety.examples[0].reasons[0]} `).join("") +
+          missing.map((p) => `No dish matches "${p.name}" in ${actor.profile.city}. `).join("") +
+          "Tell the user the reason for each, then offer these instead. ";
+      }
     }
   }
   const attempts: { reason: string; filters: SearchFilters; any?: boolean }[] = [
     { reason: "These match the words but miss at least one limit (price, ETA, spice, rating or cuisine). Tell the user which.", filters: { ...base, query } },
     { reason: "No safe, open dish matches all the words. These match some of them.", filters: { ...base, ...limits, query }, any: true },
+    // Someone who can't have peanut chikki wants another sweet, not a curry.
+    ...(kind ? [{ reason: `No safe dish matches the words. These are other ${kind} dishes the user can have.`, filters: { ...base, ...limits, cuisine: kind } }] : []),
     { reason: "Nothing similar is available. These are well-rated dishes the user can have.", filters: { ...base, ...limits } },
   ];
   for (const a of attempts) {
-    const r = await runSearch(actor, a.filters, now, a.any);
+    const r = await runSearch(actor, a.filters, now, a.any, undefined, true);
     if (r.total_matches > 0) return { ...strict, closest_options: { reason: because + a.reason, restaurants: r.restaurants } };
   }
   return strict;
 }
 
-async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = false, onlyRestaurant?: string) {
+async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = false, onlyRestaurant?: string, suggesting = false) {
   const cat = await loadCatalogue();
   const parsed = parseQuery(f.query);
   const spiceMin = f.spice_min ?? parsed.spiceMin;
@@ -290,6 +325,8 @@ async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = f
   const loc = locationOf(actor);
   const limit = Math.min(Math.max(f.limit ?? 6, 1), 25);
 
+  // Suggestions put what fits the budget first, and different dishes before sizes of the same one.
+  const affordable = (price: number) => price <= (f.max_price ?? actor.profile.budget);
   const results: SearchHit[] = [];
   const blocked: { dish: string; restaurant: string; reasons: string[] }[] = [];
   let blockedCount = 0;
@@ -332,6 +369,12 @@ async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = f
     }
 
     safe.sort((a, b) => b.rating - a.rating || a.price - b.price);
+    if (suggesting) {
+      safe.sort((a, b) => Number(affordable(b.price)) - Number(affordable(a.price)));
+      const plain = (d: Dish) => d.name.replace(/ \([^)]*\)$/, "");
+      const firsts = new Set(safe.filter((d, i) => safe.findIndex((x) => plain(x) === plain(d)) === i));
+      safe.sort((a, b) => Number(affordable(b.price)) - Number(affordable(a.price)) || Number(firsts.has(b)) - Number(firsts.has(a)));
+    }
     results.push({
       restaurant_id: r.id,
       name: r.name,
@@ -358,6 +401,7 @@ async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = f
     price: (a, b) => a.cheapest_price - b.cheapest_price,
   };
   results.sort(sorters[f.sort ?? "relevance"]);
+  if (suggesting) results.sort((a, b) => Number(affordable(b.cheapest_price)) - Number(affordable(a.cheapest_price)));
 
   return {
     city: actor.profile.city,

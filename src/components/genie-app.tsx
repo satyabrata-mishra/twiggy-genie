@@ -6,16 +6,17 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CartView } from "@/lib/commerce/cart";
 import type { Usual } from "@/lib/commerce/usual";
-import { api } from "./api";
+import { api, chatError } from "./api";
 import { AppHeader } from "./app-header";
 import { AssistantsDialog } from "./assistants-dialog";
 import { CartPanel } from "./cart-panel";
 import { CartSheet } from "./cart-sheet";
-import { brokenItems, buttonTurn, finishedTools, isStatusUpdate, pendingPreview, spokenSummary, summaryIn, upToDate, type Alternative, type Preview } from "./confirmation";
+import { brokenItems, buttonTurn, finishedTools, isStatusUpdate, pendingPreview, spokenSummary, summaryIn, toolRunning, upToDate, unfinished, withoutHalfSentence, yesTo, type Alternative, type Preview } from "./confirmation";
 import { Composer } from "./composer";
 import { DishButton } from "./dish-button";
 import { factsInChat, Rating, type FactsById } from "./dish-facts";
-import { dishesFound, dishesNamed, type DishOption } from "./dish-options";
+import { dishesFound, dishesNamed } from "./dish-options";
+import type { DishOption } from "@/lib/genie/dishes";
 import { Flash } from "./flash";
 import { foodRules } from "./food-rules";
 import { ConfirmActions, OrderSummary } from "./order-summary";
@@ -26,7 +27,7 @@ import { RichText } from "./rich-text";
 import { forgetChat, useSavedChat } from "./saved-chat";
 import { ToolTrace, type ToolPart } from "./tool-trace";
 import { btn, errorBox, warnBox } from "./ui";
-import { toYou } from "./user-copy";
+import { LOGGED_OUT, tidyReply, toYou } from "./user-copy";
 import { Working } from "./working";
 import { speak, stopSpeaking, useDictation } from "./voice";
 
@@ -131,10 +132,19 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
     setUpdates([]);
   }, [updates, working, setMessages]);
 
-  // Follow new messages, unless the user has scrolled up to read something.
+  // Follow new messages, unless the user has scrolled up to read something. A new chat starts at the greeting.
   useEffect(() => {
-    if (atEnd.current) logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
+    if (atEnd.current) logRef.current?.scrollTo({ top: messages.length ? logRef.current.scrollHeight : 0 });
   }, [messages, status]);
+  // The cart bar or a message above the input makes the log shorter: keep the newest lines in view.
+  const started = !messages.every(isStatusUpdate);
+  useEffect(() => {
+    const el = logRef.current;
+    if (!el || !started) return;
+    const seen = new ResizeObserver(() => atEnd.current && el.scrollTo({ top: el.scrollHeight }));
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [started]);
 
   // Whatever failed while offline is re-read as soon as the connection is back.
   useEffect(() => {
@@ -151,11 +161,22 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
     spokenId.current = last.id;
     if (!aloud) return;
     const summary = summaryIn(last);
-    speak([...(summary ? [spokenSummary(summary.preview)] : []), ...last.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))].join(". "));
+    speak([...(summary ? [spokenSummary(summary.preview)] : []), ...last.parts.flatMap((p) => (p.type === "text" ? [tidyReply(p.text)] : []))].join(". "));
   }, [aloud, last, working]);
   useEffect(() => () => void stopSpeaking(), []);
 
-  const pending = working ? null : pendingPreview(messages);
+  // Words arriving are progress enough. Anything else needs a sign that Genie is still busy.
+  const tail = last?.role === "assistant" ? last.parts.at(-1) : null;
+  const writing = tail?.type === "text" && !!tail.text;
+  // An order card can be answered before Genie finishes talking, once no more dishes are being
+  // added: either the words have started, or nothing has happened for a moment.
+  const [quietSince, setQuietSince] = useState(-1);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuietSince(toolCount), 1500);
+    return () => clearTimeout(timer);
+  }, [toolCount]);
+  const answerable = !working || (!toolRunning(last) && (writing || quietSince === toolCount));
+  const pending = answerable ? pendingPreview(messages) : null;
   const needsYes = !!pending;
   // Don't judge the summary against a cart that is still being re-read.
   const cartSettled = !!cart && !cartBusy && cartSeenAt === toolCount;
@@ -178,6 +199,31 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
     void sendMessage({ text: text.trim() });
     setInput("");
   }
+
+  /** Answers the order card. If Genie is still talking, that reply is stopped first and the answer sent once it has ended. */
+  const [answerNext, setAnswerNext] = useState<string | null>(null);
+  function answer(text: string) {
+    if (!working) return send(text);
+    setAnswerNext(text);
+    void stop();
+  }
+  useEffect(() => {
+    if (working || !answerNext) return;
+    setAnswerNext(null);
+    setMessages((ms) => ms.map((m, i) => (i === ms.length - 1 && m.role === "assistant" ? withoutHalfSentence(m) : m)));
+    send(answerNext);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the end of the old reply sends it
+  }, [working, answerNext, setMessages]);
+
+  /** The reply the user stopped, so the chat can say so. */
+  const [stoppedId, setStoppedId] = useState<string | null>(null);
+  const stopped = !working && !error && !answerNext ? unfinished(messages, stoppedId) : null;
+
+  // The login can end while the page is open. Trying again can't help then, only logging in.
+  const loggedOut = [notice, cartError, error && chatError(error)].includes(LOGGED_OUT);
+  useEffect(() => {
+    if (loggedOut) setSheet(false);
+  }, [loggedOut]);
 
   function newChat() {
     stopSpeaking();
@@ -273,26 +319,25 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
     withoutModel(`I'll take the ${d.name} from ${d.restaurant}`, "add_to_cart", () =>
       api<CartView>("/api/cart", { method: "POST", body: { dish_id: d.dish_id, quantity: 1, mode: "add", replace_cart: otherRestaurant(d) } }),
     );
+  const overBudget = (total: number) => (total > profile.budget ? `₹${total - profile.budget} over your ₹${profile.budget} budget` : null);
   const dishButton = (d: DishOption) => (
     <DishButton
       key={d.dish_id}
       dish={d}
       facts={facts[d.dish_id]}
-      note={otherRestaurant(d) ? "Replaces your current cart" : null}
+      notes={[otherRestaurant(d) ? "Replaces your current cart" : null, overBudget(d.price + (otherRestaurant(d) ? 0 : (cart?.total ?? 0)))]}
       disabled={!cartSettled}
       onPick={() => pick(d)}
     />
   );
-  // Words arriving are progress enough. Anything else needs a sign that Genie is still busy.
-  const tail = last?.role === "assistant" ? last.parts.at(-1) : null;
-  const writing = tail?.type === "text" && !!tail.text;
-  const confirm = pending && {
+  const confirm = !pending || (working && cartChanged) ? null : {
     pending,
     cart,
-    settled: cartSettled,
+    settled: cartSettled && !answerNext,
     changed: cartChanged,
-    onYes: () => send("Yes, place it"),
-    onNo: () => send("No, don't order yet"),
+    talking: working,
+    onYes: () => answer(yesTo(pending).says),
+    onNo: () => answer("No, don't order yet"),
     onReview: review,
   };
   const replyId = messages.filter((m) => !isStatusUpdate(m)).at(-1)?.id;
@@ -321,10 +366,9 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
       ? "Your cart needs a look"
       : orderLabel;
 
-  const started = !messages.every(isStatusUpdate);
 
   return (
-    <div className="mx-auto flex h-dvh min-h-[18rem] max-w-(--shell) flex-col px-4">
+    <div className="mx-auto flex h-dvh min-h-[18rem] max-w-(--shell) flex-col px-[min(1rem,5vw)]">
       <AppHeader
         name={name}
         rules={foodRules(profile)}
@@ -344,14 +388,14 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
           {/* The greeting is the heading until the chat replaces it. */}
           {started && <h1 className="sr-only">Your chat with Genie</h1>}
           {/* Both scrolling areas are "relative", or their screen-reader-only text would stretch the page. */}
-          <div ref={logRef} className={`relative flex-1 overflow-y-auto p-4 lg:p-5 ${started ? "space-y-4" : "flex flex-col gap-4"}`} role="log" aria-label="Conversation with Genie"
+          <div ref={logRef} className={`relative flex-1 overflow-y-auto p-[min(1rem,5vw)] lg:p-5 ${started ? "space-y-4" : "flex flex-col gap-4"}`} role="log" aria-label="Conversation with Genie"
             onScroll={(e) => {
               const el = e.currentTarget;
               atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
             }}
           >
             {!started && (
-              <div className="mt-auto pt-6">
+              <div className="mt-auto pt-6 sm:my-auto sm:pt-0">
                 <h1 className="font-display text-title text-balance">Hi {name.split(" ")[0]}, what are you craving?</h1>
                 <p className="mt-2 text-muted">Name a dish, or just a mood, a price and a time limit.</p>
                 {usual?.available && (
@@ -371,6 +415,11 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
                         ))}
                       </span>
                       <span className="block text-sm text-muted">{[usual.restaurant.name, facts[usual.items[0].dish_id]?.cuisine].filter(Boolean).join(" · ")}</span>
+                      {usual.total > profile.budget && (
+                        <span className="block text-sm text-warn">
+                          ₹{usual.total - profile.budget} over your ₹{profile.budget} budget
+                        </span>
+                      )}
                     </span>
                     <span className="font-medium tabular-nums">₹{usual.total}</span>
                   </button>
@@ -430,23 +479,33 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
                 </div>
               );
             })}
-            {working && !writing && <Working />}
-            {error && (
+            {working && !writing && <Working canOrder={!!confirm} />}
+            {stopped && (
+              <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
+                <span>Stopped</span>
+                {stopped.retry && (
+                  <button onClick={() => regenerate()} className="-my-2 min-h-11 font-medium underline underline-offset-4 hover:text-ink">
+                    Try again
+                  </button>
+                )}
+              </div>
+            )}
+            {error && !loggedOut && (
               <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-chili-soft px-4 py-3 text-sm text-chili">
-                <span>{/^Genie /.test(error.message) ? error.message : "Genie couldn't finish that reply. Check your cart, then try again."}</span>
-                <button onClick={() => regenerate()} className="font-medium underline underline-offset-4">
+                <span>{chatError(error)}</span>
+                <button onClick={() => regenerate()} className="-my-2 min-h-11 font-medium underline underline-offset-4">
                   Try again
                 </button>
               </div>
             )}
           </div>
 
-          <div className="border-t border-line p-4 short:p-2">
+          <div className="border-t border-line p-[min(1rem,5vw)] short:p-2">
             {barText && (
               <button
                 onClick={() => setSheet(true)}
                 aria-haspopup="dialog"
-                className="mb-3 flex min-h-11 w-full short:mb-2 items-center justify-between gap-3 rounded-lg bg-leaf-soft px-4 py-2 text-left text-sm lg:hidden"
+                className="mb-3 flex min-h-11 w-full short:mb-2 items-center justify-between gap-x-3 rounded-lg bg-leaf-soft px-[min(1rem,5vw)] py-2 text-left text-sm lg:hidden tight:mb-2 tight:flex-wrap"
               >
                 <span className="font-medium tabular-nums">
                   <Flash value={cart?.total}>{barText}</Flash>
@@ -470,7 +529,15 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
                 </div>
               )}
             </div>
-            {notice && (
+            {loggedOut && (
+              <div role="alert" className={`mb-3 flex flex-wrap items-center justify-between gap-2 ${errorBox}`}>
+                <p className="min-w-0 flex-1 basis-40">{LOGGED_OUT}</p>
+                <button onClick={() => router.refresh()} className={btn.secondary}>
+                  Log in
+                </button>
+              </div>
+            )}
+            {notice && notice !== LOGGED_OUT && (
               <p role="alert" className={`mb-3 ${errorBox}`}>
                 {notice}
               </p>
@@ -489,7 +556,10 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
               }}
               onChange={setInput}
               onSend={() => send(input)}
-              onStop={() => stop()}
+              onStop={() => {
+                if (last?.role === "assistant") setStoppedId(last.id);
+                void stop();
+              }}
             />
           </div>
         </main>

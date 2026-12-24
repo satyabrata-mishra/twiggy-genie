@@ -35,3 +35,31 @@ describe("dishes offered in a reply", () => {
     expect(ids("Idli – ₹90")).toEqual([]);
   });
 });
+
+it("finds a dish whose name was translated into Hindi by its price, if only one has it", () => {
+  expect(ids("मसाला डोसा (बड़ा) – ₹250, 3-स्तर का मसाला")).toEqual(["D2"]);
+  expect(ids("मसाला डोसा – ₹999")).toEqual([]);
+  expect(ids("Something else – ₹250")).toEqual([]); // in English a wrong name stays text
+});
+
+describe("a dish written without its size", () => {
+  const menu = dishesFound(
+    reply({
+      restaurants: [
+        { restaurant_id: "R1", name: "Urban Darbar 110", top_dishes: [dish("U1", "Millet Khichdi", 338), dish("U2", "Fish Fry (Large)", 300)] },
+        { restaurant_id: "R2", name: "Dragon Point 62", top_dishes: [dish("G1", "Millet Khichdi (Combo)", 270), dish("G2", "Quinoa Salad (Special)", 405)] },
+      ],
+    }),
+  );
+  const pick = (line: string) => dishesNamed(line, menu).map((d) => d.dish_id);
+  it("is the one from the restaurant and at the price in the text", () => {
+    expect(pick("**Millet Khichdi** – *Dragon Point 62*, ₹270, 1 / 5 spice")).toEqual(["G1"]);
+    expect(pick("Millet Khichdi – Urban Darbar 110, ₹338")).toEqual(["U1"]);
+    expect(pick("Millet Khichdi from Dragon Point 62")).toEqual(["G1"]);
+    expect(pick("Quinoa Salad, Dragon Point 62, ₹405")).toEqual(["G2"]);
+  });
+  it("is no button when the text doesn't settle it", () => {
+    expect(pick("Quinoa Salad is healthy")).toEqual([]);
+    expect(pick("Fish Fry (Large) – Dragon Point 62, ₹250")).toEqual([]); // sold somewhere else
+  });
+});

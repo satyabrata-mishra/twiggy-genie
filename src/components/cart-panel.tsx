@@ -48,7 +48,7 @@ export function CartPanel({ cart, facts, budget, address, order, earlier, error,
   return (
     <div className="space-y-4">
       {order && active && <OrderCard key={order.order_id} order={order} busy={cancelBusy} onCancel={onCancel} />}
-      <section aria-label="Your cart" className="ticket px-4 pt-4 lg:pt-5 text-sm tabular-nums">
+      <section aria-label="Your cart" className="ticket px-[min(1rem,5vw)] pt-4 lg:pt-5 text-sm tabular-nums">
         <h2 ref={heading} tabIndex={-1} className="text-center font-display text-heading">Your cart</h2>
         {!cart && !error && <p className="py-6 text-center text-muted">Loading…</p>}
         {cart?.items.length === 0 && <p className="py-6 text-center text-muted">Nothing here yet. Tell Genie what you feel like eating.</p>}
@@ -81,7 +81,7 @@ export function CartPanel({ cart, facts, budget, address, order, earlier, error,
                     </span>
                     <span className="tabular-nums">₹{i.line_total}</span>
                   </div>
-                  <div className="mt-2 flex items-center justify-between gap-3">
+                  <div className="mt-2 flex items-center justify-between gap-3 tight:flex-wrap">
                     <span className="text-caption text-muted">₹{i.unit_price} each</span>
                     <span className="flex shrink-0 items-center gap-2">
                       <button aria-disabled={busy} aria-label={`One less ${i.name}`} className={stepBtn} onClick={() => change(i.dish_id, i.quantity - 1)}>
@@ -151,7 +151,7 @@ function OrderCard({ order, busy, onCancel }: { order: OrderView; busy: boolean;
   const left = useCountdown(order.seconds_remaining);
   const { minutes, faster } = arrival(order, left);
   return (
-    <section aria-label="Latest order" className="rounded-2xl border border-line bg-surface p-4 lg:p-5">
+    <section aria-label="Latest order" className="rounded-2xl border border-line bg-surface p-[min(1rem,5vw)] lg:p-5">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-display text-heading" aria-live="polite">
           {STEP_LABEL[order.status]}
@@ -162,7 +162,7 @@ function OrderCard({ order, busy, onCancel }: { order: OrderView; busy: boolean;
         {order.restaurant.name} · Arrives in {minutes} min
       </p>
       <p className="text-sm text-muted">To: {order.delivery_address}</p>
-      <ol className="mt-4 grid grid-cols-5 gap-2">
+      <ol className="mt-4 grid grid-cols-5 gap-2 tight:grid-cols-1">
         {order.timeline.map((s) => (
           <li key={s.status} className="text-caption">
             <span className={`mb-2 block h-1.5 rounded-full transition-colors ${s.done ? "bg-leaf" : "bg-line"}`} />

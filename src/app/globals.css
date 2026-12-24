@@ -72,6 +72,8 @@
 }
 /* A phone on its side. */
 @custom-variant short (@media (max-height: 30rem));
+/* Very large text on a phone: less than 17rem of room. Measured in rem, so it follows the text size. */
+@custom-variant tight (@container (width < 17rem));
 @theme {
   --text-hero: 3rem;
   --text-hero--line-height: 3.125rem;
@@ -90,8 +92,11 @@
   --text-caption--font-weight: 500;
   --shadow-overlay: 0 8px 32px rgb(0 0 0 / 0.16);
 }
-body {
+html {
   background: var(--bg);
+}
+body {
+  container-type: inline-size;
   color: var(--ink);
   font-family: var(--font-body), system-ui, sans-serif;
 }

@@ -1,7 +1,8 @@
 import { createGroq } from "@ai-sdk/groq";
 import type { LanguageModelV4, LanguageModelV4FinishReason, LanguageModelV4StreamPart, LanguageModelV4ToolCall, LanguageModelV4Usage } from "@ai-sdk/provider";
-import { isStepCount, type UIMessage } from "ai";
-import { decidePlaceOrder, previewEvent, type GateEvent } from "./gate";
+import { isStepCount } from "ai";
+import { decidePlaceOrder, userTexts, type GateEvent } from "./gate";
+import { ORDER_PLACED, replyLanguage, wantsAnything, type Language } from "./language";
 
 export const GENIE_MODEL = process.env.GENIE_MODEL ?? "openai/gpt-oss-120b";
 export const MAX_STEPS = 10;
@@ -103,30 +104,26 @@ export const fallbackFetch: typeof fetch = async (input, init) => {
   return res;
 };
 
-/** A stand-in "model" that makes exactly one call: place_order. Nothing is sent to Groq. */
-function placeOrderStep(confirmationId: string): LanguageModelV4 {
-  const call: LanguageModelV4ToolCall = {
-    type: "tool-call",
-    toolCallId: `place_${confirmationId}`,
-    toolName: "place_order",
-    input: JSON.stringify({ confirmation_id: confirmationId }),
-  };
-  const finishReason: LanguageModelV4FinishReason = { unified: "tool-calls", raw: undefined };
+/** A stand-in "model" whose answer code has already decided. Nothing is sent to Groq. */
+function codeStep(answer: LanguageModelV4ToolCall | { type: "text"; text: string }): LanguageModelV4 {
+  const finishReason: LanguageModelV4FinishReason = { unified: answer.type === "text" ? "stop" : "tool-calls", raw: undefined };
   const usage: LanguageModelV4Usage = {
     inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
     outputTokens: { total: 0, text: 0, reasoning: 0 },
   };
+  const parts: LanguageModelV4StreamPart[] =
+    answer.type === "text" ? [{ type: "text-start", id: "code" }, { type: "text-delta", id: "code", delta: answer.text }, { type: "text-end", id: "code" }] : [answer];
   return {
     specificationVersion: "v4",
     provider: "genie",
     modelId: "order-gate",
     supportedUrls: {},
-    doGenerate: async () => ({ content: [call], finishReason, usage, warnings: [] }),
+    doGenerate: async () => ({ content: [answer], finishReason, usage, warnings: [] }),
     doStream: async () => ({
       stream: new ReadableStream<LanguageModelV4StreamPart>({
         start(c) {
           c.enqueue({ type: "stream-start", warnings: [] });
-          c.enqueue(call);
+          for (const part of parts) c.enqueue(part);
           c.enqueue({ type: "finish", finishReason, usage });
           c.close();
         },
@@ -135,45 +132,46 @@ function placeOrderStep(confirmationId: string): LanguageModelV4 {
   };
 }
 
+const placeOrderStep = (confirmationId: string) =>
+  codeStep({ type: "tool-call", toolCallId: `place_${confirmationId}`, toolName: "place_order", input: JSON.stringify({ confirmation_id: confirmationId }) });
+
+/** Every dish the user can have, best first. The model picks two or three of them to offer. */
+const browseStep = () => codeStep({ type: "tool-call", toolCallId: `browse_${crypto.randomUUID()}`, toolName: "search_restaurants", input: "{}" });
+
+type StepResults = { toolResults: { toolName: string; output: unknown }[] };
+
+/** The reply once an order is placed, or null if the last step didn't place one. */
+function placedReply(step: StepResults | undefined, language: Language): string | null {
+  const placed = step?.toolResults.find((r) => r.toolName === "place_order")?.output as { order_id?: string; eta_minutes: number; restaurant: { name: string } } | undefined;
+  return placed?.order_id ? ORDER_PLACED[language](placed.restaurant.name, placed.eta_minutes) : null;
+}
+
 /**
  * When the gate already says "this yes confirms this cart", code calls place_order as the
- * first step and the model only writes the reply. Left to choose, the model often previewed
- * again; forced to choose, it sometimes called another tool and the turn failed.
+ * first step. Left to choose, the model often previewed again; forced to choose, it sometimes
+ * called another tool and the turn failed. Code also writes the reply: when the models are rate
+ * limited, waiting for one made a finished order look stuck. Only if the yes came with a
+ * question, or the order failed, does the model answer.
+ *
+ * "Surprise me" starts with a search for the same reason: the model is told to offer real dishes,
+ * but often only asked which cuisine. Not when dishes were already offered: then "anything" means those.
  *
  * On the last allowed step no tools may be called, so a turn that went wrong still ends
  * with a reply. Without this, a run of failed tool calls left the user with nothing.
  */
-export function prepareGenieStep(events: GateEvent[], cartItems: number) {
+export function prepareGenieStep(events: GateEvent[], cartItems: number, offered = false) {
   const decision = decidePlaceOrder(events);
-  return ({ stepNumber }: { stepNumber: number }) => {
+  const said = userTexts(events);
+  const browse = !cartItems && !offered && wantsAnything(said.at(-1) ?? "");
+  const asked = !!said.at(-1)?.includes("?");
+  return ({ stepNumber, steps = [] }: { stepNumber: number; steps?: StepResults[] }) => {
+    const reply = asked ? null : placedReply(steps.at(-1), replyLanguage(said));
+    if (reply) return { model: codeStep({ type: "text", text: reply }) };
     if (stepNumber === MAX_STEPS - 1) return { toolChoice: "none" as const };
+    if (browse && stepNumber === 0) return { model: browseStep() };
     return decision.allowed && cartItems > 0 && stepNumber === 0 ? { model: placeOrderStep(decision.confirmationId) } : undefined;
   };
 }
 
 export const genieProviderOptions = { groq: { reasoningEffort: "low" as const } };
 export const genieStopWhen = isStepCount(MAX_STEPS);
-
-type Part = { type: string; text?: string; toolName?: string; state?: string; output?: unknown };
-
-/** Rebuild the gate's event log (user turns + previews) from the chat history. */
-export function gateEventsFromUIMessages(messages: UIMessage[]): GateEvent[] {
-  const events: GateEvent[] = [];
-  for (const m of messages) {
-    const parts = m.parts as Part[];
-    if (m.role === "user") {
-      const text = parts.filter((p) => p.type === "text").map((p) => p.text ?? "").join(" ").trim();
-      if (text) events.push({ kind: "user", text });
-      continue;
-    }
-    for (const p of parts) {
-      const name = p.type === "dynamic-tool" ? p.toolName : p.type.startsWith("tool-") ? p.type.slice(5) : undefined;
-      if (p.state !== "output-available") continue;
-      // Previews arrive from preview_order, or attached to a cart change.
-      const out = name === "preview_order" ? p.output : name === "add_to_cart" ? (p.output as { preview?: unknown })?.preview : null;
-      const ev = previewEvent(out);
-      if (ev) events.push(ev);
-    }
-  }
-  return events;
-}

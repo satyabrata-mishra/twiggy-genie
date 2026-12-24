@@ -6,18 +6,18 @@ import { Rating } from "./dish-facts";
 type Props = {
   dish: { name: string; restaurant: string; price: number; eta_minutes: number };
   facts?: DishFacts;
-  /** A consequence to know before tapping. */
-  note?: string | null;
+  /** Consequences to know before tapping. */
+  notes?: (string | null)[];
   disabled: boolean;
   onPick: () => void;
 };
 
-export function DishButton({ dish, facts, note, disabled, onPick }: Props) {
+export function DishButton({ dish, facts, notes = [], disabled, onPick }: Props) {
   return (
     <button
       disabled={disabled}
       onClick={onPick}
-      className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-line-strong px-4 py-2 text-left text-sm hover:border-leaf disabled:opacity-50"
+      className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-line-strong px-[min(1rem,5vw)] py-2 text-left text-sm hover:border-leaf disabled:opacity-50"
     >
       <span className="min-w-0">
         <span className="block font-medium">
@@ -27,7 +27,7 @@ export function DishButton({ dish, facts, note, disabled, onPick }: Props) {
         <span className="block text-muted">
           {[dish.restaurant, facts?.cuisine, `${dish.eta_minutes}\u00a0min`].filter(Boolean).join(" · ")}
         </span>
-        {note && <span className="block text-warn">{note}</span>}
+        {notes.map((n) => n && <span key={n} className="block text-warn">{n}</span>)}
       </span>
       <span className="font-medium tabular-nums">₹{dish.price}</span>
     </button>

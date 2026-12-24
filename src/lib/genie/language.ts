@@ -10,12 +10,34 @@ export const LANGUAGE_RULE: Record<Language, string> = {
   Hindi: 'Hindi in Devanagari script, in every reply, also after a bare "Yes, place it". This changes only the wording: still call the same tools, and ask "ऑर्डर कर दूँ?" only after add_to_cart returned a preview. Keep dish names and numbers as they are.',
 };
 
+/** Written by code as soon as an order is placed. */
+export const ORDER_PLACED: Record<Language, (restaurant: string, minutes: number) => string> = {
+  English: (r, m) => `Your order from ${r} is placed. It should arrive in about ${m} minutes.`,
+  Hinglish: (r, m) => `Order ho gaya! ${r} se aapka khana lagbhag ${m} minute mein pahunch jayega.`,
+  Hindi: (r, m) => `ऑर्डर हो गया! ${r} से आपका खाना लगभग ${m} मिनट में पहुँच जाएगा।`,
+};
+
 // Common Hindi words that aren't English words. "do", "me", "main" and "hot" are left out on purpose.
 const HINGLISH =
   /\b(kuch|kuchh|hai|hain|chahiye|khana|khaana|mujhe|mera|meri|haan|nahi|nahin|karo|kardo|kya|kahan|kitna|kitne|jaldi|halka|teekha|tikha|accha|acha|theek|thik|bhook|aur|wala|wali|sasta|bhej|bhejo|mangwa|mangao|chalo|bhai|yaar|liye)\b/i;
 
 /** Sent by the app's own buttons, always in English, so they say nothing about the user's language. */
-const BUTTON = /^(Swap it for .+ from .+|I'll take the .+ from .+|No, don't order yet|Show me the order summary)$/;
+const BUTTON = /^(Swap it for .+ from .+|I'll take the .+ from .+|Yes, ₹\d+ (?:over budget is fine|is right)|No, don't order yet|Show me the order summary)$/;
+
+// "Surprise me with something nice", "kuch bhi", "I'm hungry": food is wanted, and nothing else is said.
+const ANY_FOOD = /\b(surprise|something|anything|whatever|hungry|suggest|recommend|kuch|kuchh|bhook)\b|कुछ|भूख/i;
+const NO_DETAIL = new Set(
+  ("surprise me with something anything whatever nice good great tasty yummy delicious to eat i im i'm am we are hungry so very really want would like id i'd " +
+    "suggest recommend a an some the food dish please pls hey hi genie get give order for now today tonight can could you us my " +
+    "kuch kuchh bhi accha acha achha badhiya khana khaana khane ko hai chahiye mujhe do dedo khilao bhook lagi yaar bhai " +
+    "मुझे कुछ भी अच्छा बढ़िया खाना खाने को है चाहिए दो खिलाओ भूख लगी").split(" "),
+);
+
+/** Any other word (a dish, "cheap", "spicy", a number) is a detail, and Genie can act on it. */
+export function wantsAnything(text: string): boolean {
+  const words = text.toLowerCase().replace(/’/g, "'").split(/[\s,.!?।]+/).filter(Boolean);
+  return ANY_FOOD.test(text) && words.every((w) => NO_DETAIL.has(w));
+}
 
 export function replyLanguage(userMessages: string[]): Language {
   // A bare "yes" or "ok" says nothing, so fall back to the message before it.

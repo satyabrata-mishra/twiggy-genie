@@ -1,6 +1,7 @@
 "use client";
 
 import { OFFLINE } from "./api";
+import { userMessage } from "./user-copy";
 import { useEffect, useRef, useState } from "react";
 
 const MAX_MS = 30_000;
@@ -39,7 +40,7 @@ export function useDictation(onText: (text: string) => void, onError: (message: 
           throw new Error(OFFLINE);
         });
         const data = await res.json().catch(() => null);
-        if (!res.ok) throw new Error(data?.error?.message ?? "Voice didn't work. Please type instead.");
+        if (!res.ok) throw new Error((data?.error && userMessage(data.error)) ?? data?.error?.message ?? "Voice didn't work. Please type instead.");
         if (data.text) callbacks.current.onText(data.text);
         else callbacks.current.onError("Genie didn't hear anything. Try again a little closer to the microphone.");
       } catch (e) {

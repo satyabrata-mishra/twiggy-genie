@@ -10,7 +10,10 @@ export type ServerError = {
   unsafe_items?: { reasons: string[] }[];
 };
 
+export const LOGGED_OUT = "You've been logged out. Log in to carry on with this chat.";
+
 const COPY: Record<string, string> = {
+  UNAUTHORIZED: LOGGED_OUT,
   CART_CHANGED: "Your cart changed, so the order needs a new summary",
   CONFIRMATION_EXPIRED: "That summary expired, so the order needs a new one",
   CONFIRMATION_INVALID: "The order needs a new summary first",
@@ -44,9 +47,26 @@ export const isRoutine = (code: string) => code.startsWith("AWAITING") || ROUTIN
 export const toYou = (text: string) =>
   text
     .replace(/\s*Tell the user\./g, "")
+    .replace(/^Total is above (₹\d+); the user must confirm this amount explicitly\.$/, "This order is above $1, so Genie will ask you to confirm it twice.")
     .replaceAll("the user's", "your")
     .replaceAll("the user is", "you're")
     .replaceAll("the user must", "you must");
+
+const ID = "`?(?:D\\d{4}|R\\d{3}|cnf_[\\w-]+)`?";
+const ID_PATTERNS = [
+  new RegExp(`\\s*[([]\\s*(?:dish |restaurant )?(?:id)?:?\\s*${ID}\\s*[)\\]]`, "gi"), // "Masala Dosa (D2118)"
+  new RegExp(`(?:\\*\\*${ID}\\*\\*|(?<!\\w)${ID})\\s*[:–—-]\\s+`, "g"), // "D2118: Masala Dosa"
+  new RegExp(`\\s+${ID}(?!\\w)`, "g"), // "Masala Dosa D2118"
+  /\s*[([](?:[DR]\d{0,4})?$/, // one that is still being written
+];
+
+/** Genie is told not to write dish ids, but sometimes does. They mean nothing to a person. */
+export const withoutIds = (text: string) => ID_PATTERNS.reduce((t, p) => t.replace(p, ""), text);
+
+const LETTERS: Record<string, string> = { क: "k", ग: "g", च: "ch", ज: "j", ट: "t", ड: "d", त: "t", द: "d", न: "n", प: "p", फ: "f", ब: "b", म: "m", र: "r", ल: "l", व: "v", श: "sh", स: "s", ह: "h" };
+
+/** Genie's words as a person should see them: no ids, and no English word that starts with one Hindi letter ("पrawn"). */
+export const tidyReply = (text: string) => withoutIds(text).replace(/(?<![\u0900-\u097F])([\u0915-\u0939])(?=[a-z]{2})/g, (c) => LETTERS[c] ?? c);
 
 /** Null when there is no better wording than the caller's own. */
 export function userMessage(e: ServerError): string | null {
