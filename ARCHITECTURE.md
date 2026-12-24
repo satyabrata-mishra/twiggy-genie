@@ -51,7 +51,10 @@ The main idea is that the model proposes and code decides. A rule belongs in the
 | One cart change at a time per user | `lockCart` in `commerce/cart.ts` | Everyone |
 | Allergies the user mentions in the chat | `kernel/stated.ts` for Genie, `avoid_allergens` for MCP clients | Genie by code; other clients must pass it on |
 | A swap really is milder (or cheaper) | `genie/swap.ts` | Genie |
-| Cancelling an order takes a second yes | `genie/gate.ts` | Genie |
+| Only a clear yes counts, and a question never does | `genie/gate.ts` | Genie |
+| "Under ₹300" in the chat limits that order | `kernel/stated.ts` | Genie |
+| An API token can't change the profile or address | `api/me` | REST |
+| Cancelling an order takes a request and a clear yes | `genie/gate.ts` | Genie |
 | "Added" or "removed" in a reply matches the cart | `genie/claims.ts` | Genie |
 | A false statement about allergens is corrected | `genie/allergen-claims.ts` | Genie |
 | Rate limits | `lib/rate-limit.ts`, counted in Postgres | Login, sign-up, eval token, chat, voice |
@@ -133,10 +136,12 @@ erDiagram
 
 ## Known limits
 
-- The chat history comes from the browser, so someone could forge a "yes" in their own session. They would still need a real confirmation id for their own cart, and diet and allergen rules still apply.
+- The chat history comes from the browser, so someone could forge a "yes" in their own session. They gain nothing by it: it is their own cart, they could press the button instead, and the server still checks the confirmation id, diet and allergens.
 - Injection cleaning uses patterns. It catches all 8 planted descriptions in the dataset, but new wording could get through. The model would then read it, but still couldn't change the address, skip the confirmation or add an unsafe dish.
 - Migrations also run on first use, with no lock between server instances. A new database should be prepared with `npm run db:setup:prod` before it gets traffic.
 - Rate limits don't cover `/mcp` itself, only the ways to get a token. The per-address limits trust the address header that Vercel sets.
+- `avoid_allergens` holds for one MCP call. A client that forgets it later falls back to the profile. The server instructions tell clients to keep sending it.
+- The menu is cached for up to a minute per server instance, so a price or closure changed in the database shows up within that time.
 - Chat allergies are found with patterns. Unusual wording can slip through, which is why the profile is the place for a real allergy.
 - The menu data covers seven allergens. For any other, Genie can only match the dish name and say that it can't be sure.
 - The address isn't geocoded. Distance and ETA are measured to the city centre, so they are the same for every address in a city.

@@ -6,13 +6,13 @@ import {
   type UIMessage,
 } from "ai";
 import { currentUser } from "@/lib/auth/session";
-import { avoiding, usualFor, viewCart, withStatedRules } from "@/lib/commerce";
+import { avoiding, usualFor, viewCart, withStatedBudget, withStatedRules } from "@/lib/commerce";
 import { errorJson, handleError } from "@/lib/http";
 import { limit } from "@/lib/rate-limit";
 import { createFallbackFetch, genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, trimHistory } from "@/lib/genie/agent";
 import { appendSettled, settleReply } from "@/lib/genie/claims";
 import { dishesShown } from "@/lib/genie/dishes";
-import { avoidedSoFar, gateEventsFromUIMessages, userTexts } from "@/lib/genie/gate";
+import { avoidedSoFar, gateEventsFromUIMessages, sinceLastOrder, userTexts } from "@/lib/genie/gate";
 import { replyLanguage } from "@/lib/genie/language";
 import { genieInstructions } from "@/lib/genie/prompt";
 import { withoutThinking } from "@/lib/genie/thinking";
@@ -45,13 +45,14 @@ export async function POST(req: Request) {
   // From the whole chat: an allergy mentioned long ago still counts.
   const said = userTexts(gateEventsFromUIMessages(messages));
   const avoided = avoidedSoFar(messages);
+  const sinceOrder = userTexts(gateEventsFromUIMessages(sinceLastOrder(messages)));
   messages = messages.slice(-MAX_HISTORY);
   while (messages.length > 1 && messages[0].role !== "user") messages = messages.slice(1);
 
   // A leaked tag in the history would teach the next model to write one too.
   messages = messages.map((m) => (m.role === "assistant" ? { ...m, parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: withoutThinking(p.text) } : p)) } : m));
 
-  const actor = avoiding(withStatedRules({ userId: me.user.id, profile: me.profile }, said), avoided);
+  const actor = withStatedBudget(avoiding(withStatedRules({ userId: me.user.id, profile: me.profile }, said), avoided), sinceOrder);
   const events = gateEventsFromUIMessages(messages);
   const cart = await viewCart(actor);
   const swap = await planSwap(actor, cart, said.at(-1) ?? "");

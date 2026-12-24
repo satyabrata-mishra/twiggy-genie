@@ -94,8 +94,8 @@ export function claimedDish(reply: string, found: GenieTools["found"]): { dish: 
   return null;
 }
 
-type SettledCall = { toolCallId: string; input: { dish_id: string; quantity: number; mode?: "set" }; output: Record<string, unknown> };
-/** `calls`: cart changes code made because the reply said they had happened. */
+type SettledCall = { toolCallId: string; /** Left out: add_to_cart. */ toolName?: "preview_order"; input: { dish_id: string; quantity: number; mode?: "set" } | { avoid_allergens?: string[] }; output: Record<string, unknown> };
+/** `calls`: what code did so that the reply is true: a cart change it claimed, or the summary behind its question. */
 export type Settled = { note?: string; calls?: SettledCall[] };
 /** `before`: what Genie already said in this chat. */
 type FinishedTurn = { actor: Actor; genie: GenieTools; cartItems: number; language: Language; before?: string };
@@ -134,12 +134,33 @@ export async function settleReply(reply: string, { actor, ...rest }: FinishedTur
   const caught = rest.genie.calls.flatMap((c) => (c.input as { avoid_allergens?: string[] | null } | undefined)?.avoid_allergens ?? []);
   const turn = { ...rest, actor: caught.length ? avoiding(actor, caught) : actor };
   const wrong = allergenCorrection(reply, (await loadCatalogue()).dishes.values(), turn.language);
-  const cart = turn.cartItems > 0 ? await settleRemoval(reply, turn) : await settleClaim(reply, turn);
+  let cart = turn.cartItems > 0 ? await settleRemoval(reply, turn) : await settleClaim(reply, turn);
+  if (turn.cartItems > 0 && !cart?.calls?.length && !cart?.note) {
+    const summary = await settleQuestion(reply, turn, caught);
+    if (summary) cart = { calls: [summary] };
+  }
   const aboutFood = turn.cartItems > 0 || turn.genie.calls.length > 0;
   const unchecked = aboutFood ? uncheckedAllergyNote(reply, turn) : null;
   const instead = turn.cartItems > 0 || cart?.calls?.length ? null : alternativesNote(reply, turn);
   const note = [wrong, cart?.note, instead, unchecked].filter(Boolean).join("\n\n");
   return note || cart?.calls?.length ? { ...cart, ...(note ? { note } : {}) } : null;
+}
+
+/**
+ * "It has no peanuts. Shall I place the order?" A yes only counts after a summary, so without a new
+ * one the user had to say yes twice. If the reply asks and this turn has no summary, code adds it.
+ */
+async function settleQuestion(reply: string, turn: FinishedTurn, avoid: string[]): Promise<SettledCall | null> {
+  if (claimsIn(reply)?.added !== false || turn.genie.calls.some((c) => c.ok && ["add_to_cart", "preview_order", "place_order"].includes(c.name))) return null;
+  const input = avoid.length ? { avoid_allergens: avoid } : {};
+  const toolCallId = `summary_${crypto.randomUUID()}`;
+  try {
+    const output = (await turn.genie.tools.preview_order.execute!(input, { toolCallId, messages: [] } as never)) as Record<string, unknown>;
+    return output.error ? null : { toolCallId, toolName: "preview_order", input, output };
+  } catch (e) {
+    console.error("[genie] could not add the summary", e);
+    return null;
+  }
 }
 
 /**
@@ -234,9 +255,9 @@ export function appendSettled(settle: (reply: string) => Promise<Settled | null>
         out.enqueue({ type: "text-delta", id, delta: settled.note });
         out.enqueue({ type: "text-end", id });
       }
-      for (const { toolCallId, input, output } of settled?.calls ?? []) {
+      for (const { toolCallId, toolName = "add_to_cart", input, output } of settled?.calls ?? []) {
         out.enqueue({ type: "start-step" });
-        out.enqueue({ type: "tool-input-available", toolCallId, toolName: "add_to_cart", input, dynamic: true });
+        out.enqueue({ type: "tool-input-available", toolCallId, toolName, input, dynamic: true });
         out.enqueue({ type: "tool-output-available", toolCallId, output, dynamic: true });
         out.enqueue({ type: "finish-step" });
       }

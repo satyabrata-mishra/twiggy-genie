@@ -103,6 +103,23 @@ export async function revokeToken(raw: string) {
   await db.delete(authTokens).where(eq(authTokens.tokenHash, hashToken(raw)));
 }
 
+/** The user's own MCP tokens. Never the token itself: only its hash is stored. */
+export async function listApiTokens(userId: string) {
+  const db = await getDb();
+  return db
+    .select({ id: authTokens.id, label: authTokens.label, created_at: authTokens.createdAt, last_used_at: authTokens.lastUsedAt, expires_at: authTokens.expiresAt })
+    .from(authTokens)
+    .where(and(eq(authTokens.userId, userId), eq(authTokens.kind, "api")))
+    .orderBy(authTokens.createdAt);
+}
+
+/** False if this user has no such token. */
+export async function revokeApiToken(userId: string, id: string): Promise<boolean> {
+  const db = await getDb();
+  const gone = await db.delete(authTokens).where(and(eq(authTokens.id, id), eq(authTokens.userId, userId), eq(authTokens.kind, "api"))).returning({ id: authTokens.id });
+  return gone.length > 0;
+}
+
 /** POST /api/eval/token: a fresh, password-less user with the given profile + an MCP token. */
 export async function createEvalUser(profile: ProfileData): Promise<{ token: string; userId: string }> {
   const id = randomId("eval", 9);
@@ -124,6 +141,11 @@ export async function getProfile(userId: string): Promise<Profile | undefined> {
 export async function updateProfile(userId: string, p: ProfileData): Promise<Profile> {
   const db = await getDb();
   const row = profileRow(userId, p);
+  if (!p.address) {
+    // Left out means unchanged, unless they moved to another city.
+    const old = await getProfile(userId);
+    if (old?.city === p.city) row.address = old.address;
+  }
   const [updated] = await db
     .update(profiles)
     .set({ ...row, updatedAt: new Date() })

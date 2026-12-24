@@ -40,7 +40,7 @@ export function cleanDishId(raw: unknown): string {
 /** The server checks these limits anyway, and says so. The model doesn't need to read them in every request. */
 const LIMITS = ["maxLength", "maxItems", "minimum", "maximum", "exclusiveMinimum"] as const;
 /** Genie always gets six restaurants, and a stated allergy already applies to menus (withStatedRules). */
-const HIDDEN: Record<string, string[]> = { search_restaurants: ["limit"], get_menu: ["avoid_allergens"], preview_order: ["avoid_allergens"] };
+const HIDDEN: Record<string, string[]> = { search_restaurants: ["limit"], get_menu: ["avoid_allergens"], preview_order: ["avoid_allergens"], view_cart: ["avoid_allergens"], place_order: ["avoid_allergens"] };
 
 /** The same schema in fewer tokens: `anyOf: [{type: X}, {type: "null"}]` → `type: [X, "null"]`, without limits. */
 function shortSchema(schema: JSONSchema7, tool: string): JSONSchema7 {
@@ -139,6 +139,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
         if (t.name === "cancel_order") {
           if (cancelNeedsYes(events)) {
             calls.push({ name: t.name, input: args, ok: false, code: "CANCEL_NEEDS_YES", ms: 0 });
+            events.push({ kind: "cancel_asked" });
             return { error: { code: "CANCEL_NEEDS_YES", message: "Nothing is cancelled yet. Name the restaurant (call track_order if you need to), ask the user if they are sure, and stop there." } };
           }
           const res = (await callMcp(t.name, args)) as { error?: { code: string; message: string } };

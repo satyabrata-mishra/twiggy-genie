@@ -29,7 +29,9 @@ export type GateEvent =
       overBudget: boolean;
       /** Items + total. Re-previews of an identical cart are the same confirmation. */
       signature: string;
-    };
+    }
+  /** Genie tried to cancel and was told to ask the user first. */
+  | { kind: "cancel_asked" };
 
 export type GateDecision =
   | { allowed: true; confirmationId: string; acknowledgeHighValue: boolean; acknowledgeOverBudget: boolean }
@@ -37,9 +39,18 @@ export type GateDecision =
 
 const YES =
   /^(yes|yeah|yea|yep|yup|y|sure|ok|okay|k|confirm|confirmed|go ahead|go for it|place it|place the order|place order|order it|do it|please do|proceed|sounds good|perfect|correct|haan|han|haa|ha|ji|ji haan|haan ji|theek hai|thik hai|thik h|chalo|kar do|order kar do|bilkul|done)\b/i;
-/** Words that turn a "yes" into a request for changes or a refusal. */
-const NOT_YES =
-  /\b(no|not|don'?t|dont|wait|hold|stop|cancel|change|instead|but|swap|replace|remove|add|make it|cheaper|less|more|nahi|nahin|mat|ruko|badlo)\b/i;
+/**
+ * Everything a yes may contain. One word outside this list and it isn't a yes: "ok, does this have
+ * peanuts?" and "yes, check dairy" once counted, and could have placed an order. When in doubt
+ * Genie asks again, which costs the user one tap.
+ */
+const YES_WORDS = new Set(
+  ("yes yeah yea yep yup y sure ok okay k confirm confirmed go ahead for it place the this that that's my order do please proceed sounds looks good great perfect correct right fine is all " +
+    "over budget amount total i am i'm im want to now thanks thank you genie absolutely definitely of course send book still done continue and " +
+    "haan han haa ha ji theek thik hai h chalo kar karo kardo do de dijiye bilkul bhai yaar mangwa mangao bhej").split(" "),
+);
+const onlyYesWords = (t: string) =>
+  t.toLowerCase().replace(/[’‘]/g, "'").replace(/₹\s?\d[\d,]*/g, " ").split(/[\s,.!–—-]+/).filter(Boolean).every((w) => YES_WORDS.has(w));
 
 /** Speech-to-text may write Hindi in Devanagari. (\b doesn't work there, so match whole words.) */
 const HINDI_YES = /^(हाँ|हां|हा|जी|जी हाँ|जी हां|हाँ जी|हां जी|ठीक है|बिल्कुल|कर दो|ऑर्डर कर दो)$/;
@@ -50,7 +61,7 @@ export function isAffirmative(text: string): boolean {
   const t = text.trim().replace(/[!.,।\s]+$/g, "");
   if (!t || t.length > 80) return false; // long messages are instructions, not a confirmation
   if (HINDI_YES.test(t)) return true;
-  return YES.test(t) && !NOT_YES.test(t);
+  return YES.test(t) && onlyYesWords(t);
 }
 
 /** Build a gate event from a preview_order result (full structured output). */
@@ -96,7 +107,7 @@ export function decidePlaceOrder(events: GateEvent[]): GateDecision {
     if (e.kind === "preview") {
       if (e.signature !== preview.signature) break;
       runStart = i;
-    } else if (!isAffirmative(e.text)) break;
+    } else if (e.kind === "cancel_asked" || !isAffirmative(e.text)) break; // a yes after that answers the cancel question
   }
   const yesCount = runStart < 0 ? 0 : events.slice(runStart + 1).filter((e) => e.kind === "user").length;
   if (yesCount === 0) {
@@ -138,6 +149,7 @@ export function gateEventsFromUIMessages(messages: UIMessage[]): GateEvent[] {
     for (const p of parts) {
       const name = p.type === "dynamic-tool" ? p.toolName : p.type.startsWith("tool-") ? p.type.slice(5) : undefined;
       if (p.state !== "output-available") continue;
+      if (name === "cancel_order" && (p.output as { error?: { code?: string } })?.error?.code === "CANCEL_NEEDS_YES") events.push({ kind: "cancel_asked" });
       // Previews arrive from preview_order, or attached to a cart change.
       const out = name === "preview_order" ? p.output : name === "add_to_cart" ? (p.output as { preview?: unknown })?.preview : null;
       const ev = previewEvent(out);
@@ -148,14 +160,28 @@ export function gateEventsFromUIMessages(messages: UIMessage[]): GateEvent[] {
 }
 
 const CANCELS = /\bcancel|रद्द|कैंसिल|कैंसल/i;
-/** The first "cancel my order" gets a question, not a cancellation: it can't be undone. Wording this doesn't know is left to the prompt. */
+const KEEP = /[?]|\b(?:no|not|don'?t|dont|never|wait|keep|nahi|nahin|mat|ruko)\b|नहीं|मत|रुको/i;
+/**
+ * Cancelling can't be undone, so it takes a request and then a yes. Anything unclear is refused, and
+ * Genie asks. That refusal is remembered (cancel_asked), so the next yes works in any wording or language.
+ */
 export function cancelNeedsYes(events: GateEvent[]): boolean {
-  const [before = "", last = ""] = ["", ...userTexts(events)].slice(-2);
-  return CANCELS.test(last) && !CANCELS.test(before);
+  const users = events.flatMap((e, i) => (e.kind === "user" ? [{ text: e.text.replace(/[’‘]/g, "'"), i }] : []));
+  const [before, last] = [users.at(-2), users.at(-1)];
+  if (!before || !last) return true;
+  const asked = CANCELS.test(before.text) || events.slice(before.i, last.i).some((e) => e.kind === "cancel_asked");
+  const agrees = isAffirmative(last.text) || (CANCELS.test(last.text) && !KEEP.test(last.text));
+  return !(asked && agrees);
 }
 
 /** Allergens the model noticed and passed to a tool earlier in this chat. They stay on for the rest of it. */
 export function avoidedSoFar(messages: UIMessage[]): string[] {
   const inputs = messages.flatMap((m) => (m.role === "assistant" ? (m.parts as { input?: { avoid_allergens?: unknown } }[]) : [])).map((p) => p.input?.avoid_allergens);
   return [...new Set(inputs.flatMap((a) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : [])))].slice(0, 20);
+}
+
+/** "Under ₹300" was about the order it was said for, not the next one. */
+export function sinceLastOrder(messages: UIMessage[]): UIMessage[] {
+  const placed = messages.findLastIndex((m) => (m.parts as Part[]).some((p) => p.type === "dynamic-tool" && p.toolName === "place_order" && !!(p.output as { order_id?: string } | undefined)?.order_id));
+  return messages.slice(placed + 1);
 }

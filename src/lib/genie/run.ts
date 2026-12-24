@@ -1,5 +1,5 @@
 import { generateText, type ModelMessage } from "ai";
-import { avoiding, usualFor, viewCart, withStatedRules, type Actor } from "@/lib/commerce";
+import { avoiding, usualFor, viewCart, withStatedBudget, withStatedRules, type Actor } from "@/lib/commerce";
 import { genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, trimHistory, GENIE_MODEL } from "./agent";
 import { userTexts, type GateEvent } from "./gate";
 import { settleReply } from "./claims";
@@ -15,7 +15,7 @@ import { connectGenieTools, type ToolCallLog } from "./tools";
  * Headless Genie: the same model, prompt, MCP tools and order gate as /api/chat,
  * without the UI stream. Used by the eval runner and scripted tests.
  */
-export type Conversation = { actor: Actor; history: ModelMessage[]; events: GateEvent[]; found: DishOption[]; /** Allergens the model passed to a tool. */ avoided: string[] };
+export type Conversation = { actor: Actor; history: ModelMessage[]; events: GateEvent[]; found: DishOption[]; /** Allergens the model passed to a tool. */ avoided: string[]; /** Where the messages after the last order start. */ sinceOrder: number };
 
 export type TurnResult = {
   text: string;
@@ -29,13 +29,13 @@ export type TurnResult = {
 };
 
 export function newConversation(actor: Actor): Conversation {
-  return { actor, history: [], events: [], found: [], avoided: [] };
+  return { actor, history: [], events: [], found: [], avoided: [], sinceOrder: 0 };
 }
 
 export async function runTurn(conv: Conversation, userText: string, modelId = GENIE_MODEL, fetchImpl?: typeof fetch): Promise<TurnResult> {
   conv.history.push({ role: "user", content: userText });
   conv.events.push({ kind: "user", text: userText });
-  const actor = avoiding(withStatedRules(conv.actor, userTexts(conv.events)), conv.avoided);
+  const actor = withStatedBudget(avoiding(withStatedRules(conv.actor, userTexts(conv.events)), conv.avoided), userTexts(conv.events.slice(conv.sinceOrder)));
   const cart = await viewCart(actor);
   const swap = await planSwap(actor, cart, userText);
   const genie = await connectGenieTools(actor, conv.events, conv.found, swap);
@@ -57,14 +57,14 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
     const settled = await settleReply(text, { actor, genie, cartItems: cart.items.length, language, before });
     const note = settled?.note;
     if (note) conv.history.push({ role: "assistant", content: note });
-    for (const { toolCallId, input, output } of settled?.calls ?? []) {
-      const toolName = "add_to_cart";
+    for (const { toolCallId, toolName = "add_to_cart", input, output } of settled?.calls ?? []) {
       conv.history.push(
         { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName, input }] },
         { role: "tool", content: [{ type: "tool-result", toolCallId, toolName, output: { type: "json", value: compactForModel(toolName, output) as never } }] },
       );
     }
     conv.avoided = [...new Set([...conv.avoided, ...genie.calls.flatMap((c) => (c.input as { avoid_allergens?: string[] | null }).avoid_allergens ?? [])])];
+    if (genie.calls.some((c) => c.ok && c.name === "place_order")) conv.sinceOrder = conv.events.length;
     conv.found = [...genie.found.now, ...conv.found];
     return {
       text: note ? `${text}\n\n${note}` : text,

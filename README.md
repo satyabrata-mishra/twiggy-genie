@@ -12,7 +12,7 @@ Twiggy Genie has three parts, all in one Next.js app:
 
 Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) plus the commerce layer (`src/lib/commerce`). They cover diet, allergens, the ₹2,000 re-confirmation, confirmation ids and untrusted restaurant text. Every client goes through them, including Claude Desktop, Cursor, MCP Inspector and Genie. None of them can be prompted around these rules.
 
-> Status: The Commerce API, all 8 MCP tools, the Genie chat app, live tracking, voice and Hinglish are built, and the app is deployed. The first full eval run scored 26/31 with 0 constraint violations. It ran on an earlier version of the code.
+> Status: The Commerce API, all 8 MCP tools, the Genie chat app, live tracking, voice and Hinglish are built, and the app is deployed. The latest full eval run scored 24/29 with 0 constraint violations. It ran on an earlier version of the code: see [Results so far](#results-so-far).
 
 How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 428 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 484 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -40,7 +40,7 @@ curl -X POST http://localhost:3000/api/eval/token \
 
 Each call creates a fresh user with that profile. The endpoint accepts loose spellings, such as `"Vegetarian"`, `"Bangalore"` and `"peanuts"`. Unknown diets or cities return `400`. An allergy the menu data has no tag for (`"sesame"`) is kept, and the response adds a `warning` that dishes can't be checked for it.
 
-A signed-in user can also mint a personal token with `POST /api/tokens`.
+A signed-in user can also mint a personal token with `POST /api/tokens`, list them with `GET` and revoke one with `DELETE /api/tokens?id=…`.
 
 ## Connect an MCP client
 
@@ -88,7 +88,7 @@ npx @modelcontextprotocol/inspector --cli http://localhost:3000/mcp --transport 
 | `track_order` | Returns the status, timeline and time remaining. Defaults to the latest order. |
 | `cancel_order` | Cancels an order before it is out for delivery. |
 
-`search_restaurants`, `get_menu`, `add_to_cart` and `preview_order` also take `avoid_allergens`, for an allergy the user mentions that isn't in their profile. It can only add to the profile. `allergy_warning` in a result means an allergy can't be checked against the menu data.
+`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order` and `place_order` also take `avoid_allergens`, for an allergy the user mentions that isn't in their profile. It can only add to the profile, and holds for that call only. The profile diet also accepts `vegan`, stored as veg with no dairy and no egg. `allergy_warning` in a result means an allergy can't be checked against the menu data.
 
 Every tool has typed input and output schemas. Errors come back as `isError` results with a stable code, `{"error":{"code","message",...}}`. The codes are:
 
@@ -108,7 +108,9 @@ Every tool has typed input and output schemas. Errors come back as `isError` res
 - **Allergies said in the chat (`kernel/stated.ts`):** "I'm allergic to soy" or "no dairy" is found in code and applied to search, cart and order for the rest of the chat. It can only make the profile stricter.
 - **Swaps (`swap.ts`):** for "swap it for something less spicy" (or cheaper), code finds the dishes that really are milder or cheaper, in the same restaurant first. Milder always means a different dish; cheaper prefers the same dish for less. The model picks one of them, any other dish is refused, and code takes the old dish out once the new one is in.
 - **Replies without a model:** code answers "make it two", a finished swap, a placed order, a cancelled one, and the question before a second yes. Those can't be rate limited after the change is made.
-- **Cancelling (`gate.ts`):** the first "cancel my order" gets a question. Code refuses the cancellation until the user confirms it.
+- **What counts as a yes (`gate.ts`):** only messages made of known yes words. "Ok, does this have peanuts?" is a question, so nothing is ordered.
+- **Cancelling (`gate.ts`):** code refuses to cancel until the user has asked for it and then clearly said yes. Anything unclear gets a question.
+- **Budget said in the chat:** "under ₹300" lowers the budget for that order, so a higher total needs a second yes.
 - **Cart claims (`claims.ts`):** if a reply says a dish was added or removed and it wasn't, code makes it true through the same tools, or corrects the reply. It only removes a dish the user can't have.
 - **Allergen claims (`allergen-claims.ts`):** if a reply says a dish contains, or is free of, something the menu data contradicts, code adds a correction.
 - **Hinglish and Hindi:** code detects the language from the last few messages and tells the model which one to answer in.
@@ -164,13 +166,13 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
 ## Evals
 
 ```bash
-npm run eval                            # run or resume the default 31 intents (14 dataset, 15 ours, 2 dataset repeats)
-npm run eval -- --n=43                  # all 28 dataset intents and all 15 of ours
+npm run eval                            # run or resume the default 31 intents (14 dataset, 17 ours)
+npm run eval -- --n=45                  # all 28 dataset intents and all 17 of ours
 npm run eval -- --run=try1 --ids=5,X1   # a few intents, as a separate run
 npm run eval -- --report                # rescore saved transcripts, no model calls
 ```
 
-The 28 dataset intents have only 13 different wordings, repeated in other cities. So the default run takes each wording once and adds 15 of ours: edits, a swap, allergies said in the chat, an allergy the menu can't check, Hinglish, Hindi and a dish nobody sells.
+The 28 dataset intents have only 13 different wordings, repeated in other cities. So the default run takes each wording once and adds 17 of ours: edits, a question instead of a yes, a vegan request, a swap, allergies said in the chat, an allergy the menu can't check, Hinglish, Hindi and a dish nobody sells.
 
 Each intent is a real conversation: real model, real MCP tools, a fresh user and database, and a simulated user who says yes to previews. Full transcripts and a report go to `evals/results/`.
 
@@ -223,6 +225,8 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | Asked to confirm ₹2,861 for a ₹2,860 order (24 Dec run, intent 5) | The model wrote the amount itself | Code writes the question for the second yes, with the exact total |
 | Refused an unsafe dish without naming anything else (24 Dec run, intents 10 and 12) | The search had returned safe dishes, but the model left them out | Code adds the two closest dishes when a reply names none |
 | Listed dishes instead of adding the best one (24 Dec run, intents 9 and X6) | The instruction was one long rule with several conditions | Code works out whether the request has a detail and gives the model one plain instruction |
+| "Ok, does this have peanuts?" counted as a yes and could place the order (outside review) | The gate looked for a yes at the start and a list of words that cancel it | A yes may contain only known yes words, and code adds a new order summary when Genie asks again |
+| "Vegan food please" could bring dairy (outside review) | The menu has no vegan tag, and code only heard "I'm vegan" | Vegan means veg without dairy and egg, in the chat, the profile and search |
 | "I have a sesame allergy" got a dosa with no warning (found while retesting X6) | Code only recognised that wording for allergens on our menus, and ignored that the model had caught it | Code hears any food in that wording, and an allergy caught by the model triggers the warning too |
 | "Cancel my order" sometimes said there was no order | The tool description showed `ord_…` as an example, and the model sent it as the id | No example id, and code hands the model the real one |
 | "Something cheaper" turned chicken biryani into egg or mutton biryani | The swap check refused every dish with the same name, and the search saw only each restaurant's top dishes | A cheaper version of the same dish is the only choice when there is one, and code searches for it by name |
@@ -264,7 +268,7 @@ These are public demo accounts, created by `npm run db:setup`.
 | M3 | MCP server: 8 tools, typed schemas, per-user auth, confirmation flow; verified with MCP Inspector | ✅ |
 | M4 | Genie agent: multi-turn edits, one clarifying question, cart preview, waits for yes | ✅ |
 | M5 | Guardrails in code | ✅ |
-| M6 | Evals: runner, scoring and report | ⏳ First full run: 26/31, 0 violations. Re-run on the final code pending |
+| M6 | Evals: runner, scoring and report | ⏳ Latest full run: 24/29, 0 violations. Re-run on the final code pending |
 | G1 | Streaming replies with a readable tool trace | ✅ |
 | G2 | Preference memory ("your usual") | ✅ |
 | G3 | Live order tracking pushed into the chat (SSE) | ✅ |

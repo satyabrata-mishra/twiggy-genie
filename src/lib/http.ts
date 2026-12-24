@@ -40,6 +40,17 @@ export function handleError(e: unknown) {
   return errorJson("INTERNAL", "Something went wrong.", 500);
 }
 
+const NUMERIC = new Set(["max_price", "min_rating", "max_eta_minutes", "spice_min", "spice_max", "limit"]);
+const BOOLEAN = new Set(["veg_only", "include_closed"]);
+/** URL filters as the MCP tools take them. avoid_allergens may repeat or be comma-separated. */
+export function queryArgs(req: Request): Record<string, unknown> {
+  const params = new URL(req.url).searchParams;
+  const raw: Record<string, unknown> = {};
+  for (const [k, v] of params) raw[k] = NUMERIC.has(k) ? Number(v) : BOOLEAN.has(k) ? v === "true" : v;
+  if (params.has("avoid_allergens")) raw.avoid_allergens = params.getAll("avoid_allergens").flatMap((v) => v.split(",")).map((v) => v.trim()).filter(Boolean);
+  return raw;
+}
+
 /** Commerce routes: resolve the signed-in user, run, map errors. Accepts session cookie or bearer token. */
 export async function withActor(req: Request, fn: (actor: Actor) => Promise<unknown>, status = 200) {
   try {

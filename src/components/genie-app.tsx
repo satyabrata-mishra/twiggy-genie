@@ -17,6 +17,7 @@ import { DishButton } from "./dish-button";
 import { factsInChat, Rating, type FactsById } from "./dish-facts";
 import { dishesFound, dishesNamed } from "./dish-options";
 import type { DishOption } from "@/lib/genie/dishes";
+import { avoidedSoFar, gateEventsFromUIMessages, sinceLastOrder, userTexts } from "@/lib/genie/gate";
 import { NOT_YET } from "@/lib/genie/language";
 import { Flash } from "./flash";
 import { foodRules } from "./food-rules";
@@ -41,6 +42,8 @@ const STATUS_TEXT: Record<string, (r: string) => string> = {
   DELIVERED: (r) => `Your order from **${r}** has arrived. Enjoy!`,
   CANCELLED: (r) => `Your order from **${r}** is cancelled.`,
 };
+
+const saidIn = (messages: UIMessage[]) => userTexts(gateEventsFromUIMessages(messages)).slice(-200).map((t) => t.slice(0, 4000));
 
 export function GenieApp({ userId, name, initialProfile, ideas }: { userId: string; name: string; initialProfile: ProfileForm; ideas: string[] }) {
   const router = useRouter();
@@ -276,7 +279,7 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
     setCartBusy(true);
     try {
       const next = await change();
-      const preview = await api<Preview>("/api/orders/preview", { method: "POST" });
+      const preview = await api<Preview>("/api/orders/preview", { method: "POST", body: { said: saidIn(messages), said_since_order: saidIn(sinceLastOrder(messages)), avoid_allergens: avoidedSoFar(messages) } });
       atEnd.current = true;
       setMessages((ms) => [...ms, ...buttonTurn(text, tool, next, preview)]);
     } catch (e) {

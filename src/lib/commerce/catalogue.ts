@@ -2,19 +2,22 @@ import { getDb } from "@/lib/db";
 import { dishes, restaurants, type Dish, type Restaurant } from "@/lib/db/schema";
 import { checkDish, distanceKm, openState, safetyReceipt, travelMinutes, uncheckedNote, hoursWarning, type Violation } from "@/lib/kernel";
 import { CommerceError } from "./errors";
-import { locationOf, policyOf, type Actor } from "./context";
+import { forQuery, locationOf, policyOf, type Actor } from "./context";
 
-// ---------- In-process catalogue cache (the catalogue only changes on re-seed) ----------
+// ---------- In-process catalogue cache, reread every minute so a closed restaurant or a new price is noticed ----------
 
 type Catalogue = {
   restaurants: Map<string, Restaurant>;
   dishes: Map<string, Dish>;
   dishesByRestaurant: Map<string, Dish[]>;
 };
-const g = globalThis as unknown as { __twiggyCatalogue?: Promise<Catalogue> };
+const g = globalThis as unknown as { __twiggyCatalogue?: Promise<Catalogue>; __twiggyCatalogueAt?: number };
+const CATALOGUE_TTL_MS = 60_000;
 
 export function loadCatalogue(): Promise<Catalogue> {
-  if (!g.__twiggyCatalogue) {
+  if (!g.__twiggyCatalogue || Date.now() - (g.__twiggyCatalogueAt ?? 0) > CATALOGUE_TTL_MS) {
+    const old = g.__twiggyCatalogue;
+    g.__twiggyCatalogueAt = Date.now();
     g.__twiggyCatalogue = (async () => {
       const db = await getDb();
       const [rs, ds] = await Promise.all([db.select().from(restaurants), db.select().from(dishes)]);
@@ -30,7 +33,8 @@ export function loadCatalogue(): Promise<Catalogue> {
         dishesByRestaurant: byR,
       };
     })().catch((e) => {
-      g.__twiggyCatalogue = undefined;
+      g.__twiggyCatalogue = old; // a database hiccup shouldn't empty the menus
+      if (old) return old;
       throw e;
     });
   }
@@ -261,6 +265,7 @@ type SearchResult = Awaited<ReturnType<typeof runSearch>> & {
  * would guess): return the closest SAFE options and say what had to give.
  */
 export async function searchRestaurants(actor: Actor, f: SearchFilters, now = new Date()): Promise<SearchResult> {
+  actor = forQuery(actor, f.query);
   const named = await findNamedRestaurant(f.query, actor.profile.city, now);
   if (named?.unavailable && !(named.id && f.include_closed)) {
     // Never let another restaurant pass for the one they asked for.
@@ -460,6 +465,7 @@ export type MenuFilters = {
 };
 
 export async function getMenu(actor: Actor, restaurantId: string, f: MenuFilters = {}, now = new Date()) {
+  actor = forQuery(actor, f.query);
   const r = await getRestaurant(restaurantId);
   const cat = await loadCatalogue();
   const policy = policyOf(actor);

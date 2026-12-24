@@ -205,27 +205,26 @@ describe("agent helpers", () => {
     ["stream", "Yes, place it", 0],
     ["generate", "Yes, is it spicy?", 1],
     ["stream", "Yes, is it spicy?", 1],
-  ])("a yes places one order, and only a question needs the model (%s, %s)", async (mode, yes, expected) => {
+  ])("a yes places one order without the model, and a question places none (%s, %s)", async (mode, yes, expected) => {
     const { genie, events } = await setup();
     await exec(genie, "add_to_cart", { dish_id: "D0001" });
     events.push({ kind: "user", text: yes });
     // A stand-in for Groq: counts requests and answers with plain text.
     let requests = 0;
-    const spy = vi.fn(async (_u: unknown, init?: RequestInit) => {
+    const spy = vi.fn(async () => {
       requests++;
-      expect(init!.body as string).toContain("PLACED"); // it sees the finished order
       const base = { id: "1", created: 1, model: "m" };
-      if (mode === "generate") return Response.json({ ...base, object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "Order ho gaya!" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+      if (mode === "generate") return Response.json({ ...base, object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "It's mild." }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
       const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ ...base, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-      return new Response(chunk({ role: "assistant", content: "Order ho gaya!" }, null) + chunk({}, "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+      return new Response(chunk({ role: "assistant", content: "It's mild." }, null) + chunk({}, "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
     });
     vi.stubEnv("GROQ_API_KEY", "test");
     const options = { model: genieModel("m", spy as unknown as typeof fetch), prompt: yes, tools: genie.tools, stopWhen: genieStopWhen, prepareStep: prepareGenieStep(events, 1), providerOptions: genieProviderOptions };
     const text = mode === "generate" ? (await generateText(options)).text : await streamText(options).text;
     vi.unstubAllEnvs();
-    expect(text).toMatch(expected ? /^Order ho gaya!$/ : /^Your order from .+ is placed\. It should arrive in about \d+ minutes\.$/);
+    expect(text).toMatch(expected ? /^It's mild\.$/ : /^Your order from .+ is placed\. It should arrive in about \d+ minutes\.$/);
     expect(requests).toBe(expected);
-    expect(genie.calls.filter((c) => c.name === "place_order").map((c) => c.ok)).toEqual([true]);
+    expect(genie.calls.filter((c) => c.name === "place_order").map((c) => c.ok)).toEqual(expected ? [] : [true]);
     await genie.close();
   });
 

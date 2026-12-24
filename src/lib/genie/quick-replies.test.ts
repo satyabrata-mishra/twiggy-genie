@@ -77,7 +77,7 @@ it("gives the model the real order when it invents an id to cancel", async () =>
   await genie.close();
 });
 
-it.each([[["cancel my order"], true], [["cancel my order", "yes"], false], [["cancel my order", "yes, cancel it"], false], [["order radd kar do"], false], [["track it", "ऑर्डर रद्द करो"], true]] as [string[], boolean][])("asks before cancelling: %j", (said, asks) =>
+it.each([[["cancel my order"], true], [["cancel my order", "yes"], false], [["cancel my order", "yes, cancel it"], false], [["order radd kar do"], true], [["track it", "ऑर्डर रद्द करो"], true]] as [string[], boolean][])("asks before cancelling: %j", (said, asks) =>
   expect(cancelNeedsYes(said.map((text) => ({ kind: "user", text })))).toBe(asks));
 
 it("lets the model answer when a cancellation came with another wish", () => {

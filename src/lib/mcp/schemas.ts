@@ -192,6 +192,7 @@ export const cartOutput = z.object({
 
 // ---------- orders ----------
 
+export const viewCartInput = { avoid_allergens: avoidAllergens };
 export const previewInput = { avoid_allergens: avoidAllergens };
 
 export const previewOutput = z.object({
@@ -224,6 +225,7 @@ export const placeOrderInput = {
     .boolean()
     .nullish()
     .describe("Needed over the user's budget, on a second call: the first is always refused so you can ask the user."),
+  avoid_allergens: avoidAllergens,
 };
 
 export const orderOutput = z.object({

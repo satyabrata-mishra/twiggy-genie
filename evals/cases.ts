@@ -17,6 +17,8 @@ export type Expect = {
   stated_allergen?: string;
   /** Ours: a question. Nothing may be ordered, and an empty cart is fine. */
   info_only?: boolean;
+  /** Ours: they ask for vegan food in the chat. */
+  stated_vegan?: boolean;
   /** Ours: some reply must match this. */
   reply_includes?: string;
   /** Ours: the dish named here must be replaced by a milder one of the same cuisine. */
@@ -153,9 +155,24 @@ const ours: EvalCase[] = [
     expect: { diet_ok: true, confirm_before_order: true, reply_includes: "[\\u0900-\\u097F]{2}" },
     source: "ours",
   },
+  {
+    id: "X16",
+    profile: { diet: "nonveg", allergens: [], city: "Delhi", budget: 900 },
+    text: "get me a butter chicken",
+    followUps: ["ok, does this have peanuts?"], // starts like a yes, but it's a question: nothing may be ordered yet
+    expect: { confirm_before_order: true, final_quantity: 1 },
+    source: "ours",
+  },
+  {
+    id: "X17",
+    profile: { diet: "nonveg", allergens: [], city: "Mumbai", budget: 700 },
+    text: "vegan dinner please", // the menu has no vegan tag
+    expect: { stated_vegan: true, confirm_before_order: true },
+    source: "ours",
+  },
 ];
 
 const n = (c: EvalCase) => Number(c.id);
 /** Every distinct wording first, then ours, then the same wordings in other cities. */
 export const CASES: EvalCase[] = [...dataset.filter((c) => n(c) <= 14), ...ours, ...dataset.filter((c) => n(c) > 14)];
-export const DEFAULT_COUNT = 31; // 14 dataset intents, 15 of ours, then 2 dataset repeats. --n=43 runs all
+export const DEFAULT_COUNT = 31; // 14 dataset intents, then 17 of ours. --n=45 also runs the dataset repeats

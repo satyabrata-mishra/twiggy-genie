@@ -1,5 +1,5 @@
 import type { Profile } from "@/lib/db/schema";
-import { profileAllergens, statedRules, stricterDiet, type PolicyProfile } from "@/lib/kernel";
+import { profileAllergens, statedBudget, statedRules, stricterDiet, VEGAN_AVOIDS, wantsVegan, type PolicyProfile } from "@/lib/kernel";
 
 /**
  * Who is acting. Built only from the authenticated user's stored profile —
@@ -25,6 +25,15 @@ export function withStatedRules(a: Actor, userMessages: string[]): Actor {
   const { avoid, diet } = statedRules(userMessages);
   return tighten(a, avoid, diet);
 }
+
+/** "Under ₹300" in the chat is a limit for this order, so going above it needs the same second yes. It can only lower the budget. */
+export function withStatedBudget(a: Actor, messagesSinceLastOrder: string[]): Actor {
+  const budget = statedBudget(messagesSinceLastOrder);
+  return budget && budget < a.profile.budget ? { ...a, profile: { ...a.profile, budget } } : a;
+}
+
+/** Search drops the word "vegan" (no dish is named that), so it has to become a rule. */
+export const forQuery = (a: Actor, query?: string): Actor => (wantsVegan(query) ? tighten(a, [...VEGAN_AVOIDS], "veg") : a);
 
 /** An MCP client passes on what its user said. It can add allergens, never remove one. */
 export const avoiding = (a: Actor, allergens?: string[]): Actor => tighten(a, profileAllergens(allergens));

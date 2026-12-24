@@ -48,11 +48,33 @@ const wish = (words: string[]) => words.flatMap((w) => split(w)).flatMap((w) => 
 const split = (list: string) => list.split(/\s*(?:,|\/|&|\band\b|\bor\b|\bnor\b|\baur\b|\bya\b)\s*(?:no |any )?/).filter(Boolean);
 const allergy = (words: string[]) => profileAllergens(words.map((w) => w.replace(STOP, "")));
 
+/** The menu has no vegan tag. Vegan means a veg dish without these. */
+export const VEGAN_AVOIDS = ["dairy", "egg"] as const;
+/** "Vegan food please", but not "is this vegan?" or "non-vegan". */
+export const wantsVegan = (text = "") => /(?<!\b(?:non|not|no|isn't|isnt)[ -]?(?:a |an )?)\bvegan\b/i.test(text) && !/\?|^\s*(?:is|are|does)\b/i.test(text);
+
+const RUPEES = "(?:₹|rs\\.?|inr)?\\s*(\\d{2,6})(?!\\d)(?!\\s*(?:min|hour|hr|km|people|person|cal|gram|star|%|(?:rs|rupees)?\\s*(?:each|per)\\b))";
+const LIMIT_BEFORE = new RegExp(`\\b(?:under|below|less than|within|up ?to|max(?:imum)?(?: of)?|(?:not|no) more than|at most|budget(?: is| of)?)\\s*:?\\s*${RUPEES}`, "g");
+const LIMIT_AFTER = /(\d{2,6})\s*(?:rs|rupees|rupaye|rupay|रुपये|रुपए)?\s*(?:max\b|maximum\b|or less\b|budget\b|(?:ke|k) andar\b|se kam\b|tak\b|के अंदर|से कम|तक)/g;
+/** The order limit named last in the chat ("under ₹300", "250 ke andar"), or null. */
+export function statedBudget(userMessages: string[]): number | null {
+  for (const raw of [...userMessages].reverse()) {
+    const text = raw.toLowerCase().replace(/(\d),(\d{3})/g, "$1$2");
+    const found = [...text.matchAll(LIMIT_BEFORE), ...text.matchAll(LIMIT_AFTER)].map((m) => Number(m[1])).filter((n) => n >= 50); // "within 30" is minutes
+    if (found.length) return Math.min(...found);
+  }
+  return null;
+}
+
 export function statedRules(userMessages: string[]): StatedRules {
   const allergies = new Set<string>();
   const wishes = new Set<string>();
   let diet: Diet | null = null;
   for (const raw of userMessages) {
+    if (wantsVegan(raw)) {
+      for (const a of VEGAN_AVOIDS) wishes.add(a);
+      diet = stricterDiet(diet ?? "nonveg", "veg");
+    }
     const text = raw.toLowerCase().normalize("NFKC").replace(/[’‘]/g, "'");
     const taken = [...all(NOT_ALLERGIC, text), ...all(NO_ALLERGY, text)];
     const rest = text.replace(NOT_ALLERGIC, " ").replace(NO_ALLERGY, " ");
