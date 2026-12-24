@@ -4,7 +4,7 @@ import { cartItems, carts, orderPreviews, orders, type Order, type OrderLine } f
 import { CONFIRMATION_TTL_SECONDS, HIGH_VALUE_THRESHOLD, isHighValue, uncheckedNote } from "@/lib/kernel";
 import { randomId } from "@/lib/auth/tokens";
 import { cartHash, lockCart, priceCart, requireDelivers, DELIVERY_FEE } from "./cart";
-import { loadCatalogue } from "./catalogue";
+import { hoursNote, loadCatalogue } from "./catalogue";
 import type { Actor } from "./context";
 import { CommerceError } from "./errors";
 import { CANCELLABLE, deriveStatus, trackingView } from "./status";
@@ -79,6 +79,8 @@ export async function previewOrder(actor: Actor, now = new Date()) {
   if (overBudget) must.push(`Total ₹${c.total} exceeds the user's budget of ₹${actor.profile.budget}: tell the user. place_order refuses the first call; call it again with acknowledge_over_budget=true only if they still want it.`);
 
   if (allergyWarning) must.push(allergyWarning);
+  const hours = hoursNote(c.restaurant, now);
+  if (hours.hours_warning) must.push(`${hours.hours_warning} Tell the user before they confirm.`);
 
   return {
     confirmation_id: id,
@@ -95,6 +97,7 @@ export async function previewOrder(actor: Actor, now = new Date()) {
     over_budget: overBudget,
     high_value: highValue,
     ...(allergyWarning ? { allergy_warning: allergyWarning } : {}),
+    ...hours,
     requires: { acknowledge_high_value: highValue, acknowledge_over_budget: overBudget },
     instructions: must,
   };

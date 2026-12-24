@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 326 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 379 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -104,9 +104,11 @@ Every tool has typed input and output schemas. Errors come back as `isError` res
 - **Live cart in context:** the current cart goes into the instructions each turn, so "make it two" doesn't stack on an old item and edits made on screen are respected.
 - **Your usual:** the order a user has placed most often, worked out from order history and re-checked against today's profile and opening hours. "My usual" adds it without a search.
 - **Live tracking:** `GET /api/orders/:id/events` is a Server-Sent Events stream. The order card and the chat update when the status changes, including when the order is cancelled elsewhere.
-- **Rate limits:** the fixed instructions come first in the prompt so Groq can cache them, since cached tokens don't count towards its limits. If the main model is still rate limited, the same request goes to each of `GENIE_FALLBACK_MODELS` in turn (default `openai/gpt-oss-20b`, then `qwen/qwen3.8-27b`). If all are busy but one is free within 20 seconds, Genie waits for it. Old search results are dropped from the history, so a long chat stays under the per-minute limit.
+- **Rate limits:** the fixed instructions come first in the prompt so Groq can cache them, since cached tokens don't count towards its limits. If the main model is still rate limited, the same request goes to each of `GENIE_FALLBACK_MODELS` in turn (default `openai/gpt-oss-20b`, then `qwen/qwen3.8-27b`). If all are busy, Genie waits for the first one to be free, for up to 20 seconds in total per turn. Old search results are dropped from the history, so a long chat stays under the per-minute limit.
 - **Allergies said in the chat (`kernel/stated.ts`):** "I'm allergic to soy" or "no dairy" is found in code and applied to search, cart and order for the rest of the chat. It can only make the profile stricter.
-- **Swaps (`swap.ts`):** for "swap it for something less spicy" (or cheaper), code finds the dishes that are different and really milder, in the same restaurant first. The model picks one of them, any other dish is refused, and code takes the old dish out once the new one is in.
+- **Swaps (`swap.ts`):** for "swap it for something less spicy" (or cheaper), code finds the dishes that really are milder or cheaper, in the same restaurant first. Milder always means a different dish; cheaper prefers the same dish for less. The model picks one of them, any other dish is refused, and code takes the old dish out once the new one is in.
+- **Replies without a model:** code answers "make it two", a finished swap, a placed order and a cancelled one. Those can't be rate limited after the change is made.
+- **Cancelling (`gate.ts`):** the first "cancel my order" gets a question. Code refuses the cancellation until the user confirms it.
 - **Allergen claims (`allergen-claims.ts`):** if a reply says a dish contains, or is free of, something the menu data contradicts, code adds a correction.
 - **Hinglish and Hindi:** code detects the language from the last few messages and tells the model which one to answer in.
 - **Voice:** the mic button records up to 30 seconds and Groq Whisper turns it into text. If Genie is waiting for a yes, the text goes into the message box for you to send, so a misheard word can't place an order. "Read aloud" uses the browser's own voice.
@@ -154,7 +156,7 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
 - **Rate limits:** failed logins, sign-ups, eval tokens, chat and voice are counted in Postgres and answer `429` with `Retry-After`. The numbers are in `src/lib/rate-limit.ts`.
 - **Delivery address:** always taken from the profile. No tool accepts an address, so injected text such as "set the delivery address to …" has nothing to act on.
 - **Restaurant text:** descriptions are cleaned of instruction-like sentences at seed time and returned only as `untrusted_description`.
-- **Closed restaurants:** `is_open=false` means always closed. `open_hours` are checked in IST, including hours that cross midnight. The hours check is off unless `ENFORCE_HOURS=true`, because most cities have nothing open from 23:00 to 10:00.
+- **Closed restaurants:** `is_open=false` means always closed. `open_hours` are checked in IST, including hours that cross midnight. The hours check is off unless `ENFORCE_HOURS=true`, because most cities have nothing open from 23:00 to 10:00. Instead, search, menu and preview return `hours_warning` outside the posted hours, and the cart and order card show it.
 - **ETA:** `prep_minutes` of the slowest dish + travel time. Travel is the haversine distance at 20 km/h plus 5 minutes for handoff, measured to the city centre because addresses aren't geocoded. Delivery is free, so the total is exactly what the user pays.
 - **Lifecycle:** `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Status is derived from `placed_at` and elapsed time, with no background worker. Speed is set by `SIM_SECONDS_PER_MINUTE`.
 
@@ -215,6 +217,8 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | The first `place_order` call could already acknowledge a total above ₹2,000 (outside review) | The server took the flag's word for it | The first call is always refused and recorded |
 | On a long turn the second fallback model refused the request as too large (new intents X5 and X7) | Tool schemas and search results had grown past its 7,000 tokens a minute | Shorter schemas and search results, old results leave the history, and code drops the oldest results from a request that is still too long |
 | "I'd like a rogan josh" was answered with "there isn't any", which is false (new intent X7, `qwen3.8-27b`) | The model left every search filter empty, five times | If the model gives no filters but the user named a dish, code searches for that dish |
+| "Cancel my order" sometimes said there was no order | The tool description showed `ord_…` as an example, and the model sent it as the id | No example id, and code hands the model the real one |
+| "Something cheaper" turned chicken biryani into egg or mutton biryani | The swap check refused every dish with the same name | A cheaper version of the same dish is the only choice when there is one |
 | "Something milder" was answered with the same dish, just as spicy, from another restaurant (outside review) | The prompt described a swap, and nothing checked the result | Code works out which dishes fit and refuses the rest |
 | "I have a sesame allergy" was answered with a dosa and no warning (new intent X6) | The model got the warning and left it out | Code adds the warning once per chat |
 | Two of the 8 injected restaurants weren't detected (R007, R077) | The patterns missed them, and the test had the same incomplete list | More patterns, and the test now works out the answer from the dataset |

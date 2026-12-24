@@ -10,6 +10,7 @@ import {
   safetyReceipt,
   travelMinutes,
   uncheckedNote,
+  hoursWarning,
 } from "@/lib/kernel";
 import { getDish, getRestaurant, loadCatalogue, restaurantOpen } from "./catalogue";
 import { locationOf, policyOf, type Actor } from "./context";
@@ -178,6 +179,8 @@ export async function viewCart(actor: Actor, now = new Date()) {
   const budget = actor.profile.budget;
   const warnings: string[] = [];
   if (p.open && !p.open.open) warnings.push(`${p.restaurant!.name} is closed right now (${p.open.reason}).`);
+  const hours = p.restaurant && p.open?.open ? hoursWarning(p.restaurant, now) : null;
+  if (hours) warnings.push(hours);
   // Left over from before the user moved. It can't be ordered (OUT_OF_AREA), only removed.
   if (p.restaurant && p.restaurant.city !== actor.profile.city) {
     warnings.push(`${p.restaurant.name} is in ${p.restaurant.city}, not ${actor.profile.city}. Delivery takes about ${p.prep + p.travel} minutes. Tell the user.`);

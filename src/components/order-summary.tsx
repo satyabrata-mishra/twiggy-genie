@@ -52,6 +52,7 @@ export function OrderSummary({ summary, facts, confirm, onSwap }: { summary: Sum
           </ul>
         )}
         <p className="mt-3 text-sm text-muted">To: {p.delivery_address}</p>
+        {p.hours_warning && <p className="mt-2 text-sm text-chili">{p.hours_warning}</p>}
         {(p.items.length > 1 || p.delivery_fee > 0) && (
           <p className="mt-3 flex justify-between gap-3 border-t border-line pt-3 font-bold">
             <span>Total</span>

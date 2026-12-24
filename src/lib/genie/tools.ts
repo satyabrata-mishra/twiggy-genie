@@ -7,7 +7,7 @@ import { dishNamesIn, type Actor } from "@/lib/commerce";
 import { compactForModel } from "./compact";
 import { dishesIn, type DishOption } from "./dishes";
 import { swapRefusal, type Swap } from "./swap";
-import { decidePlaceOrder, previewEvent, userTexts, type GateEvent } from "./gate";
+import { cancelNeedsYes, decidePlaceOrder, previewEvent, userTexts, type GateEvent } from "./gate";
 import { replyLanguage } from "./language";
 
 /**
@@ -130,6 +130,18 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
           // The gate has already checked in the conversation that this user said yes twice.
           const askedAlready = /_ACK_REQUIRED$/.test((placed as { error?: { code?: string } }).error?.code ?? "") && (d.acknowledgeHighValue || d.acknowledgeOverBudget);
           return askedAlready ? callMcp(t.name, order) : placed;
+        }
+
+        // Older orders aren't in the model's history, and it has made ids up. Hand it the real one and let it ask.
+        if (t.name === "cancel_order") {
+          if (cancelNeedsYes(events)) {
+            calls.push({ name: t.name, input: args, ok: false, code: "CANCEL_NEEDS_YES", ms: 0 });
+            return { error: { code: "CANCEL_NEEDS_YES", message: "Nothing is cancelled yet. Name the restaurant (call track_order if you need to), ask the user if they are sure, and stop there." } };
+          }
+          const res = (await callMcp(t.name, args)) as { error?: { code: string; message: string } };
+          if (res.error?.code !== "NOT_FOUND") return res;
+          const last = (await callMcp("track_order", {})) as { order_id?: string; status: string; restaurant: { name: string } };
+          return last.order_id ? { error: { ...res.error, message: `That order id doesn't exist. The user's most recent order is ${last.order_id} from ${last.restaurant.name}, status ${last.status}. If they already said yes to cancelling it, call cancel_order with that id. Otherwise ask them first.` } } : res;
         }
 
         if (Array.isArray(args.avoid_allergens)) avoid = [...new Set([...avoid, ...args.avoid_allergens])];

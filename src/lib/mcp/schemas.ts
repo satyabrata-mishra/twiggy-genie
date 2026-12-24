@@ -55,6 +55,7 @@ const avoidAllergens = z
   .max(20)
   .nullish()
   .describe("Allergens the user mentioned that aren't in their profile. Adds to the profile's allergens, never removes one.");
+const hoursWarning = z.string().optional().describe("Set when it is now outside the hours the restaurant posts. The order is still accepted. Tell the user");
 const allergyWarning = z.string().optional().describe("Set when an allergy can't be checked against the menu data. Tell the user");
 
 // ---------- search_restaurants ----------
@@ -86,6 +87,7 @@ const searchHit = z.object({
   price_band: z.number(),
   is_open: z.boolean(),
   closed_reason: z.string().optional(),
+  hours_warning: hoursWarning,
   distance_km: z.number(),
   travel_minutes: z.number(),
   fastest_eta_minutes: z.number(),
@@ -141,6 +143,7 @@ export const menuOutput = z.object({
     open_hours: z.string(),
     is_open: z.boolean(),
     closed_reason: z.string().optional(),
+    hours_warning: hoursWarning,
     distance_km: z.number(),
     travel_minutes: z.number(),
     in_your_city: z.boolean(),
@@ -206,6 +209,7 @@ export const previewOutput = z.object({
   over_budget: z.boolean(),
   high_value: z.boolean(),
   allergy_warning: allergyWarning,
+  hours_warning: hoursWarning,
   requires: z.object({ acknowledge_high_value: z.boolean(), acknowledge_over_budget: z.boolean() }),
   instructions: z.array(z.string()),
 });
@@ -244,5 +248,5 @@ export const trackInput = {
 };
 
 export const cancelInput = {
-  order_id: z.string().min(1).describe("Order id from place_order, e.g. ord_…"),
+  order_id: z.string().min(1).describe("The order's id. If you don't have it, call track_order first, which returns the most recent order"),
 };

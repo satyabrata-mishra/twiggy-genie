@@ -24,6 +24,9 @@ const COPY: Record<string, string> = {
   HIGH_VALUE_ACK_REQUIRED: "This is a large order, so it needs one more yes",
   OVER_BUDGET_ACK_REQUIRED: "This is over your budget, so it needs one more yes",
   CONFIRMATION_USED: "This order was already placed",
+  CANCEL_NEEDS_YES: "Cancelling can't be undone, so it needs your yes",
+  SWAP_ADD_FIRST: "The new dish goes in before the old one comes out",
+  SWAP_DOESNT_FIT: "That dish doesn't fit the swap, so Genie picks another",
   CART_EMPTY: "Your cart is empty",
   CART_RESTAURANT_CONFLICT: "Your cart already has dishes from another restaurant",
   OUT_OF_AREA: "That restaurant doesn't deliver to your city",
@@ -42,13 +45,16 @@ const ROUTINE = new Set([
   "HIGH_VALUE_ACK_REQUIRED",
   "OVER_BUDGET_ACK_REQUIRED",
   "RESTAURANT_UNAVAILABLE",
+  "CANCEL_NEEDS_YES",
+  "SWAP_ADD_FIRST",
+  "SWAP_DOESNT_FIT",
 ]);
 export const isRoutine = (code: string) => code.startsWith("AWAITING") || ROUTINE.has(code);
 
 /** "which the user is allergic to" → "which you're allergic to" */
 export const toYou = (text: string) =>
   text
-    .replace(/\s*Tell the user\./g, "")
+    .replace(/\s*Tell the user(?: before they confirm)?\./g, "")
     .replace(/^(.+) is in (.+), not (.+)\. Delivery takes about \d+ minutes\.$/, "$1 is in $2 and doesn't deliver to $3.")
     .replace(/^Total is above (₹\d+); the user must confirm this amount explicitly\.$/, "This order is above $1, so Genie will ask you to confirm it twice.")
     .replaceAll("the user's", "your")

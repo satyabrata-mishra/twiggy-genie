@@ -4,7 +4,7 @@ import { generateText, streamText, type UIMessage } from "ai";
 import dishes from "../../../data/dishes.json";
 import { createEvalUser, resolveToken } from "@/lib/auth/users";
 import { profileInputSchema } from "@/lib/auth/profile";
-import { fallbackFetch, fitRequest, GENIE_FALLBACK_MODELS, genieModel, genieProviderOptions, genieStopWhen, MAX_STEPS, prepareGenieStep, retryBadToolCall, trimHistory } from "./agent";
+import { createFallbackFetch, fitRequest, GENIE_FALLBACK_MODELS, genieModel, genieProviderOptions, genieStopWhen, MAX_STEPS, prepareGenieStep, retryBadToolCall, trimHistory } from "./agent";
 import { compactForModel } from "./compact";
 import { gateEventsFromUIMessages, type GateEvent } from "./gate";
 import { settleClaim } from "./claims";
@@ -308,7 +308,7 @@ describe("agent helpers", () => {
       return seen.length > 3 ? new Response("{}") : new Response("{}", { status: 429, headers: { "retry-after": waits[model] } });
     });
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const res = await fallbackFetch("https://x.test", { method: "POST", body: JSON.stringify({ model: "main" }) });
+    const res = await createFallbackFetch()("https://x.test", { method: "POST", body: JSON.stringify({ model: "main" }) });
     expect(res.status).toBe(200);
     expect(seen).toEqual(["main", ...GENIE_FALLBACK_MODELS, GENIE_FALLBACK_MODELS[0]]);
     spy.mockRestore();
@@ -350,7 +350,7 @@ describe("agent helpers", () => {
       return new Response("{}", { status: 429 });
     });
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    await fallbackFetch("https://x.test", { method: "POST", body: JSON.stringify({ model: "main" }) });
+    await createFallbackFetch()("https://x.test", { method: "POST", body: JSON.stringify({ model: "main" }) });
     expect(seen).toEqual(["main", ...GENIE_FALLBACK_MODELS]);
     spy.mockRestore();
   });

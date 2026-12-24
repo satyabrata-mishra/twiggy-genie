@@ -50,7 +50,8 @@ The main idea is that the model proposes and code decides. A rule belongs in the
 | Restaurants in another city refused | `commerce/cart.ts`, `commerce/orders.ts` | Everyone |
 | One cart change at a time per user | `lockCart` in `commerce/cart.ts` | Everyone |
 | Allergies the user mentions in the chat | `kernel/stated.ts` for Genie, `avoid_allergens` for MCP clients | Genie by code; other clients must pass it on |
-| A swap is a different and milder (or cheaper) dish | `genie/swap.ts` | Genie |
+| A swap really is milder (or cheaper) | `genie/swap.ts` | Genie |
+| Cancelling an order takes a second yes | `genie/gate.ts` | Genie |
 | A false statement about allergens is corrected | `genie/allergen-claims.ts` | Genie |
 | Rate limits | `lib/rate-limit.ts`, counted in Postgres | Login, sign-up, eval token, chat, voice |
 | Tone, when to ask, how to summarise | `genie/prompt.ts` | Genie; quality, not safety |
@@ -126,7 +127,7 @@ erDiagram
 | Live tracking by SSE, with the server checking the database | Simple, reconnects by itself | One open request per viewer |
 | Unsafe dishes are hidden, with the reason | The model can't offer what it never sees | "Where's the paneer?" needs the explanation we return |
 | Allergens matched by tag and by dish name | Catches an untagged "Prawn Curry" | Can hide a dish that is actually safe |
-| Opening hours off by default | Most cities have nothing open from 23:00 to 10:00, so a night visitor would see an empty app. `is_open=false` always applies | Late-night orders succeed at places whose posted hours say closed |
+| Opening hours off by default | Most cities have nothing open from 23:00 to 10:00, so a night visitor would see an empty app. `is_open=false` always applies | Late-night orders succeed at places whose posted hours say closed. The user sees a warning first |
 | Free Groq tier with fallback models | No cost, and a limit on one model doesn't stop the chat | Reply quality can vary; safety doesn't, since it is in code |
 
 ## Known limits
@@ -139,5 +140,5 @@ erDiagram
 - The menu data covers seven allergens. For any other, Genie can only match the dish name and say that it can't be sure.
 - The address isn't geocoded. Distance and ETA are measured to the city centre, so they are the same for every address in a city.
 - MCP clients need a bearer token. There is no OAuth sign-in, so a client that only supports OAuth can't connect directly; `mcp-remote` covers Claude Desktop and Cursor.
-- The free model quota is shared by everyone using the live app. When all three models are busy, Genie waits up to 20 seconds and then says so.
+- The free model quota is shared by everyone using the live app. When all three models are busy, Genie waits up to 20 seconds in total per turn and then says so.
 - Payments, group orders and an admin view were left out to keep the ordering path solid.

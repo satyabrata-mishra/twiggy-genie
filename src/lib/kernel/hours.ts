@@ -30,6 +30,11 @@ export function hoursEnforced(): boolean {
   return process.env.ENFORCE_HOURS === "true";
 }
 
+/** Not enforced by default, so say it instead. Null when the restaurant's posted hours cover this moment. */
+export function hoursWarning(r: { name: string; openHours: string }, now: Date = new Date()): string | null {
+  return withinHours(r.openHours, now) ? null : `${r.name} posts its hours as ${r.openHours.replace("-", " to ")}, so it may be closed right now.`;
+}
+
 export type OpenState = { open: boolean; reason?: "CLOSED_PERMANENTLY" | "OUTSIDE_HOURS" };
 
 export function openState(r: { isOpen: boolean; openHours: string }, now: Date = new Date()): OpenState {

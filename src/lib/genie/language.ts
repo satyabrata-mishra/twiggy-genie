@@ -17,6 +17,32 @@ export const ORDER_PLACED: Record<Language, (restaurant: string, minutes: number
   Hindi: (r, m) => `ऑर्डर हो गया! ${r} से आपका खाना लगभग ${m} मिनट में पहुँच जाएगा।`,
 };
 
+/** Written by code as soon as an order is cancelled. */
+export const ORDER_CANCELLED: Record<Language, (restaurant: string) => string> = {
+  English: (r) => `Your order from ${r} is cancelled.`,
+  Hinglish: (r) => `${r} wala order cancel ho gaya.`,
+  Hindi: (r) => `${r} का ऑर्डर रद्द हो गया।`,
+};
+
+type CartChange = { name: string; quantity: number; price: number; /** The dish that was swapped out. */ instead: string | null; /** Set when the swap moved to another restaurant. */ from: string | null; total: number; /** The limit the total is above, if any: the user must know why Genie asks twice. */ over: string | null };
+/** Written by code after "make it two" or a swap. */
+export const CART_CHANGED: Record<Language, (c: CartChange) => string> = {
+  English: (c) => `${c.instead ? `I've swapped **${c.instead}** for **${c.name}** (₹${c.price})${c.from ? ` from ${c.from}` : ""}.` : `That's now ${c.quantity} × **${c.name}**.`}${c.over ? ` The total is ₹${c.total}, above ${c.over === "₹2,000" ? c.over : `your ${c.over} budget`}.` : ""} Shall I place the order?`,
+  Hinglish: (c) => `${c.instead ? `**${c.instead}** ki jagah ${c.from ? `${c.from} se ` : ""}**${c.name}** (₹${c.price}) rakh diya.` : `Ab ${c.quantity} × **${c.name}** ho gaya.`}${c.over ? ` Total ₹${c.total} hai, jo ${c.over === "₹2,000" ? c.over : `aapke ${c.over} budget`} se zyada hai.` : ""} Order kar doon?`,
+  Hindi: (c) => `${c.instead ? `**${c.instead}** की जगह ${c.from ? `${c.from} से ` : ""}**${c.name}** (₹${c.price}) रख दिया।` : `अब ${c.quantity} × **${c.name}** हो गया।`}${c.over ? ` कुल ₹${c.total} है, जो ${c.over === "₹2,000" ? c.over : `आपके ${c.over} बजट`} से ज़्यादा है।` : ""} ऑर्डर कर दूँ?`,
+};
+
+const NUMBERS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, ek: 1, do: 2, teen: 3, char: 4 };
+const N = `(${Object.keys(NUMBERS).join("|")}|\\d{1,2})`;
+const QUANTITY = new RegExp(`^(?:(?:actually|ok|okay|yes but|no)[, ]+)*(?:please )?(?:(?:make (?:it|that)|change (?:it|that) to) ${N}|${N} kar do)(?: please| instead)?[.!]?$`, "i");
+/** "Make it two" and nothing else, or null. A bare "two" may mean the second option. */
+export function quantityOnly(text: string): number | null {
+  const m = QUANTITY.exec(text.trim());
+  const said = (m?.[1] ?? m?.[2])?.toLowerCase();
+  const n = said ? (NUMBERS[said] ?? Number(said)) : 0;
+  return n >= 1 && n <= 20 ? n : null;
+}
+
 /** What the "Not yet" button sends, and the answer. Code writes it: a backup model answered a Hinglish chat in English. */
 export const NOT_YET = "No, don't order yet";
 export const NOT_ORDERED: Record<Language, string> = {

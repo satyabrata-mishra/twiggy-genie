@@ -130,7 +130,7 @@ function SafetyReceipt({ cart, budget }: { cart: CartView; budget: number }) {
   // Only what passed. Anything that didn't is already a warning right above, with the details.
   const checks = [
     ...sharedChecks(cart.items),
-    ...(cart.restaurant?.is_open ? ["Restaurant is taking orders"] : []),
+    ...(cart.restaurant?.is_open && !cart.warnings.some((w) => w.includes("posts its hours")) ? ["Restaurant is taking orders"] : []),
     ...(cart.total <= budget ? [`Within your ₹${budget} budget`] : []),
   ];
   if (!checks.length) return null;

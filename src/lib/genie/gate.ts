@@ -146,3 +146,16 @@ export function gateEventsFromUIMessages(messages: UIMessage[]): GateEvent[] {
   }
   return events;
 }
+
+const CANCELS = /\bcancel|रद्द|कैंसिल|कैंसल/i;
+/** The first "cancel my order" gets a question, not a cancellation: it can't be undone. Wording this doesn't know is left to the prompt. */
+export function cancelNeedsYes(events: GateEvent[]): boolean {
+  const [before = "", last = ""] = ["", ...userTexts(events)].slice(-2);
+  return CANCELS.test(last) && !CANCELS.test(before);
+}
+
+/** Allergens the model noticed and passed to a tool earlier in this chat. They stay on for the rest of it. */
+export function avoidedSoFar(messages: UIMessage[]): string[] {
+  const inputs = messages.flatMap((m) => (m.role === "assistant" ? (m.parts as { input?: { avoid_allergens?: unknown } }[]) : [])).map((p) => p.input?.avoid_allergens);
+  return [...new Set(inputs.flatMap((a) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : [])))].slice(0, 20);
+}

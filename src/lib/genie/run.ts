@@ -1,5 +1,5 @@
 import { generateText, type ModelMessage } from "ai";
-import { usualFor, viewCart, withStatedRules, type Actor } from "@/lib/commerce";
+import { avoiding, usualFor, viewCart, withStatedRules, type Actor } from "@/lib/commerce";
 import { genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, trimHistory, GENIE_MODEL } from "./agent";
 import { userTexts, type GateEvent } from "./gate";
 import { settleReply } from "./claims";
@@ -15,7 +15,7 @@ import { connectGenieTools, type ToolCallLog } from "./tools";
  * Headless Genie: the same model, prompt, MCP tools and order gate as /api/chat,
  * without the UI stream. Used by the eval runner and scripted tests.
  */
-export type Conversation = { actor: Actor; history: ModelMessage[]; events: GateEvent[]; found: DishOption[] };
+export type Conversation = { actor: Actor; history: ModelMessage[]; events: GateEvent[]; found: DishOption[]; /** Allergens the model passed to a tool. */ avoided: string[] };
 
 export type TurnResult = {
   text: string;
@@ -29,13 +29,13 @@ export type TurnResult = {
 };
 
 export function newConversation(actor: Actor): Conversation {
-  return { actor, history: [], events: [], found: [] };
+  return { actor, history: [], events: [], found: [], avoided: [] };
 }
 
 export async function runTurn(conv: Conversation, userText: string, modelId = GENIE_MODEL, fetchImpl?: typeof fetch): Promise<TurnResult> {
   conv.history.push({ role: "user", content: userText });
   conv.events.push({ kind: "user", text: userText });
-  const actor = withStatedRules(conv.actor, userTexts(conv.events));
+  const actor = avoiding(withStatedRules(conv.actor, userTexts(conv.events)), conv.avoided);
   const cart = await viewCart(actor);
   const swap = await planSwap(actor, cart, userText);
   const genie = await connectGenieTools(actor, conv.events, conv.found, swap);
@@ -49,7 +49,7 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
       messages: trimHistory(conv.history),
       tools: genie.tools,
       stopWhen: genieStopWhen,
-      prepareStep: prepareGenieStep(conv.events, cart.items.length, conv.found.length > 0),
+      prepareStep: prepareGenieStep(conv.events, cart.items.length, conv.found.length > 0, { swap, onlyDish: cart.items.length === 1 ? cart.items[0].dish_id : null }),
       providerOptions: genieProviderOptions,
     });
     conv.history.push(...res.response.messages);
@@ -65,6 +65,7 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
         { role: "tool", content: [{ type: "tool-result", toolCallId, toolName, output: { type: "json", value: compactForModel(toolName, output) as never } }] },
       );
     }
+    conv.avoided = [...new Set([...conv.avoided, ...genie.calls.flatMap((c) => (c.input as { avoid_allergens?: string[] | null }).avoid_allergens ?? [])])];
     conv.found = [...genie.found.now, ...conv.found];
     return {
       text: note ? `${text}\n\n${note}` : text,

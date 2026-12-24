@@ -19,7 +19,9 @@ const FREE = [
   new RegExp(`(?<!\\bno |\\bnot |n't |\\bany )\\b(${ANY})[ -]free\\b`, "g"),
   new RegExp(`\\b(?:has|have|with|contains?) no (${LIST})\\b`, "g"),
   new RegExp(`\\b(?:doesn't|does not|don't) (?:contain|include|have) (?:any )?(${LIST})\\b`, "g"),
-  new RegExp(`\\b(?:without|free of|free from) (?:any )?(${LIST})\\b`, "g"),
+  // Not "can't be made without milk", which says the opposite.
+  new RegExp(`(?<!(?:n't|not|never) (?:be )?(?:made|cooked|prepared|served|come) )\\b(?:without|free of|free from) (?:any )?(${LIST})\\b`, "g"),
+  new RegExp(`(?<!n't |not )\\bsafe for (?:your|a|the|someone with an?) (${LIST}) (?:allergy|intolerance)\\b`, "g"),
 ];
 /** "Nuts" may mean either kind, so it is only wrong when both are. */
 const sayNuts = (text: string) => /(?<!tree )\bnuts\b/.test(text.replace(/tree-nuts/g, ""));

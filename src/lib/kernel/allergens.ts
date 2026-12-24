@@ -52,6 +52,8 @@ const SYNONYMS: Record<string, Allergen[]> = {
   groundnuts: ["peanut"],
   moongphali: ["peanut"],
   mungfali: ["peanut"],
+  moongfali: ["peanut"],
+  mungphali: ["peanut"],
   tree_nut: ["tree_nut"],
   treenut: ["tree_nut"],
   tree_nuts: ["tree_nut"],

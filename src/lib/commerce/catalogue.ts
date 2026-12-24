@@ -1,6 +1,6 @@
 import { getDb } from "@/lib/db";
 import { dishes, restaurants, type Dish, type Restaurant } from "@/lib/db/schema";
-import { checkDish, distanceKm, openState, safetyReceipt, travelMinutes, uncheckedNote, type Violation } from "@/lib/kernel";
+import { checkDish, distanceKm, openState, safetyReceipt, travelMinutes, uncheckedNote, hoursWarning, type Violation } from "@/lib/kernel";
 import { CommerceError } from "./errors";
 import { locationOf, policyOf, type Actor } from "./context";
 
@@ -202,6 +202,12 @@ export async function dishFacts(ids: string[]): Promise<Record<string, DishFacts
   );
 }
 
+/** Set when the clock is outside the hours the restaurant posts. */
+export function hoursNote(r: Restaurant, now: Date): { hours_warning?: string } {
+  const note = hoursWarning(r, now);
+  return note ? { hours_warning: note } : {};
+}
+
 /** Set when the user has an allergy our menu data can't check. */
 function allergyWarning(actor: Actor): { allergy_warning?: string } {
   const note = uncheckedNote(actor.profile.allergens);
@@ -213,6 +219,7 @@ const reasonsOf = (v: Violation[]) => v.map((x) => x.message);
 // ---------- search_restaurants ----------
 
 type SearchHit = {
+  hours_warning?: string;
   restaurant_id: string;
   name: string;
   cuisine: string;
@@ -404,6 +411,7 @@ async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = f
       price_band: r.priceBand,
       is_open: open.open,
       ...(open.open ? {} : { closed_reason: open.reason }),
+      ...hoursNote(r, now),
       distance_km: distanceKm(r, loc),
       travel_minutes: travel,
       fastest_eta_minutes: Math.min(...safe.map((d) => d.prepMinutes)) + travel,
@@ -488,6 +496,7 @@ export async function getMenu(actor: Actor, restaurantId: string, f: MenuFilters
       open_hours: r.openHours,
       is_open: open.open,
       ...(open.open ? {} : { closed_reason: open.reason }),
+      ...hoursNote(r, now),
       distance_km: distanceKm(r, loc),
       travel_minutes: travel,
       in_your_city: r.city === actor.profile.city,

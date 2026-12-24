@@ -13,12 +13,20 @@ export const stricterDiet = (a: Diet, b: Diet | null): Diet => (b && STRICTNESS.
 
 const FOOD = `(?:${knownFoodWords.map((w) => w.replaceAll("_", "[ -]?")).sort((a, b) => b.length - a.length).join("|")})`;
 const LIST = `${FOOD}(?:\\s*(?:,|/|&|\\band\\b|\\bor\\b|\\bnor\\b|\\baur\\b|\\bya\\b)\\s*(?:no |any )?${FOOD})*`;
-const all = (re: RegExp, text: string) => [...text.matchAll(re)].map((m) => m[1]);
+const all = (re: RegExp, text: string) => [...text.matchAll(re)].map((m) => m[1] ?? m[2]);
 
 // Anything may follow "allergic to", including foods our data doesn't cover.
 const ALLERGIC_TO = /\b(?:allergic|allergy|intolerant|anaphylactic|reaction)\s+(?:to|for)\s+([^.!?;\n]+)/g;
 const STOP = /\b(?:but|so|please|pls|can|could|what|which|show|find|get|give|order|i|i'm|im|we|is|are|though|because|since|suggest|under|and (?:i|my|we|the|want|need|would)|then|now|also want|want|need)\b.*$/;
 const NAMED_ALLERGY = new RegExp(`\\b(${LIST})\\s+(?:se |ki |ka )?(?:mujhe |hume )?(?:allergy|allergies|allergic|intolerant|intolerance)\\b`, "g");
+const LISTED_ALLERGY = /\ballerg(?:y|ies)(?:\s*[:=]\s*| - )([^.!?;\n]+)/g; // "allergies: dairy, sesame". Unknown words count too
+const BAD_REACTION = new RegExp(`\\b(${LIST}) (?:(?:can|could|will|would) kill|makes?|gives?) (?:me|us|my \\w+)\\b(?! (?:(?:so|very|really|feel) )*(?:happy|hungry|full|strong|energy|joy|smile|drool|crave|good|better|great|nostalgic|life|comfort|think|want))`, "g"); // "milk gives me hives"
+const CANT_TAKE = new RegExp(`\\b(?:can't|cannot|can not|don't) digest (${LIST})\\b|\\breact(?:s|ed)? (?:badly |severely )?to (${LIST})\\b`, "g");
+const COELIAC = /(?<!not |not a |no |n't have |n't a )\b(coeliac|celiac)\b/g;
+// Hindi script: \b doesn't work on it, so take the words before "से एलर्जी" and look each one up.
+const HINDI_ALLERGY = /([\u0900-\u0963 ,]+?)\s*(?:से|की|का)\s*(?:बहुत |गंभीर )?(?:एलर्जी|ऐलर्जी)(?!\s*नहीं)/g;
+const HINDI_FOOD: [RegExp, string][] = [[/दूध|दही|पनीर|घी|मक्खन|डेयरी/, "dairy"], [/मू[ंँ]गफली/, "peanut"], [/गेहू[ंँ]|मैदा|ग्लूटेन/, "gluten"], [/अ(?:ं|ण्)डे?ा?/, "egg"], [/सोया/, "soy"], [/काजू|बादाम|अखरोट|पिस्ता|मेवे|मेवा/, "tree_nut"], [/झींगा|झींगे|केकड़ा/, "shellfish"], [/तिल/, "sesame"], [/मछली/, "fish"], [/सरसों/, "mustard"]];
+const hindiAllergies = (text: string) => all(HINDI_ALLERGY, text).flatMap((said) => HINDI_FOOD.filter(([word]) => word.test(said)).map(([, a]) => a));
 const NO_ALLERGY = new RegExp(`\\bno (${LIST}) (?:allergy|allergies|intolerance)\\b`, "g"); // "I have no nut allergy"
 const NOT_ALLERGIC = /\b(?:not|isn't|no longer|aren't) (?:actually |really )?(?:allergic|intolerant) to ([^.!?;\n]+)/g;
 
@@ -46,8 +54,9 @@ export function statedRules(userMessages: string[]): StatedRules {
     const text = raw.toLowerCase().normalize("NFKC").replace(/[’‘]/g, "'");
     const taken = [...all(NOT_ALLERGIC, text), ...all(NO_ALLERGY, text)];
     const rest = text.replace(NOT_ALLERGIC, " ").replace(NO_ALLERGY, " ");
-    for (const a of allergy([...all(ALLERGIC_TO, rest), ...all(NAMED_ALLERGY, rest)])) allergies.add(a);
-    if (!ABOUT_MENU.test(rest)) for (const a of wish([...all(WITHOUT, rest), ...all(FREE, rest), ...all(NAHI, rest)])) wishes.add(a);
+    for (const a of allergy([...all(ALLERGIC_TO, rest), ...all(NAMED_ALLERGY, rest), ...all(LISTED_ALLERGY, rest), ...all(BAD_REACTION, rest), ...all(CANT_TAKE, rest), ...all(COELIAC, rest)])) allergies.add(a);
+    for (const a of hindiAllergies(rest)) allergies.add(a);
+    if (!ABOUT_MENU.test(rest)) for (const a of wish([...all(WITHOUT, rest).filter((w) => !/^c(?:o)?eliac/.test(w)), ...all(FREE, rest), ...all(NAHI, rest)])) wishes.add(a);
     for (const a of allergy(taken)) allergies.delete(a);
     // "Dairy is fine" ends a wish, never an allergy.
     for (const m of rest.matchAll(FINE)) for (const a of wish([m[1] ?? m[2] ?? m[3]])) wishes.delete(a);
