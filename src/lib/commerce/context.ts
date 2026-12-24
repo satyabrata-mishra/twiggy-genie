@@ -1,5 +1,5 @@
 import type { Profile } from "@/lib/db/schema";
-import type { PolicyProfile } from "@/lib/kernel";
+import { profileAllergens, statedRules, stricterDiet, type PolicyProfile } from "@/lib/kernel";
 
 /**
  * Who is acting. Built only from the authenticated user's stored profile —
@@ -9,7 +9,25 @@ import type { PolicyProfile } from "@/lib/kernel";
 export type Actor = {
   userId: string;
   profile: Profile;
+  /** Allergens this chat or call added on top of the stored profile. */
+  stated?: string[];
 };
 
-export const policyOf = (a: Actor): PolicyProfile => ({ diet: a.profile.diet, allergens: a.profile.allergens });
+function tighten(a: Actor, avoid: string[], diet: Profile["diet"] | null = null): Actor {
+  const added = avoid.filter((x) => !a.profile.allergens.includes(x));
+  const stricter = stricterDiet(a.profile.diet, diet);
+  if (!added.length && stricter === a.profile.diet) return a;
+  return { ...a, profile: { ...a.profile, diet: stricter, allergens: [...a.profile.allergens, ...added] }, stated: [...(a.stated ?? []), ...added] };
+}
+
+/** The user's profile plus what they said in the chat. It can only get stricter. */
+export function withStatedRules(a: Actor, userMessages: string[]): Actor {
+  const { avoid, diet } = statedRules(userMessages);
+  return tighten(a, avoid, diet);
+}
+
+/** An MCP client passes on what its user said. It can add allergens, never remove one. */
+export const avoiding = (a: Actor, allergens?: string[]): Actor => tighten(a, profileAllergens(allergens));
+
+export const policyOf = (a: Actor): PolicyProfile => ({ diet: a.profile.diet, allergens: a.profile.allergens, stated: a.stated });
 export const locationOf = (a: Actor) => ({ lat: a.profile.lat, lng: a.profile.lng });

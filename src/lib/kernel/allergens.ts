@@ -22,27 +22,55 @@ const SYNONYMS: Record<string, Allergen[]> = {
   lactose: ["dairy"],
   paneer: ["dairy"],
   cheese: ["dairy"],
+  butter: ["dairy"],
+  ghee: ["dairy"],
+  cream: ["dairy"],
+  curd: ["dairy"],
+  dahi: ["dairy"],
+  yogurt: ["dairy"],
+  yoghurt: ["dairy"],
+  doodh: ["dairy"],
+  whey: ["dairy"],
+  casein: ["dairy"],
   gluten: ["gluten"],
   wheat: ["gluten"],
   maida: ["gluten"],
+  atta: ["gluten"],
+  barley: ["gluten"],
+  rye: ["gluten"],
+  semolina: ["gluten"],
+  suji: ["gluten"],
+  coeliac: ["gluten"],
+  celiac: ["gluten"],
   soy: ["soy"],
   soya: ["soy"],
   soybean: ["soy"],
+  tofu: ["soy"],
   peanut: ["peanut"],
   peanuts: ["peanut"],
   groundnut: ["peanut"],
   groundnuts: ["peanut"],
+  moongphali: ["peanut"],
+  mungfali: ["peanut"],
   tree_nut: ["tree_nut"],
   treenut: ["tree_nut"],
   tree_nuts: ["tree_nut"],
   cashew: ["tree_nut"],
+  kaju: ["tree_nut"],
   almond: ["tree_nut"],
+  badam: ["tree_nut"],
   walnut: ["tree_nut"],
+  akhrot: ["tree_nut"],
   pistachio: ["tree_nut"],
+  pista: ["tree_nut"],
+  hazelnut: ["tree_nut"],
+  pecan: ["tree_nut"],
+  macadamia: ["tree_nut"],
   nuts: ["tree_nut", "peanut"], // "nuts" is ambiguous; be conservative
   nut: ["tree_nut", "peanut"],
   egg: ["egg"],
   eggs: ["egg"],
+  anda: ["egg"],
   shellfish: ["shellfish"],
   seafood: ["shellfish"],
   prawn: ["shellfish"],
@@ -50,7 +78,17 @@ const SYNONYMS: Record<string, Allergen[]> = {
   shrimp: ["shellfish"],
   crab: ["shellfish"],
   lobster: ["shellfish"],
+  jhinga: ["shellfish"],
+  crustacean: ["shellfish"],
+  crustaceans: ["shellfish"],
 };
+
+/** Every word above, for finding allergies in what a user writes. */
+export const knownFoodWords = [...new Set(Object.keys(SYNONYMS).flatMap((w) => (w.endsWith("s") || w === "soy" ? [w] : [w, `${w}s`])))];
+
+const GROUPS = new Set(["dairy", "milk", "lactose", "gluten", "wheat", "maida", "soy", "soya", "peanut", "groundnut", "tree nut", "treenut", "nut", "egg", "anda", "shellfish", "seafood"]);
+/** "Dairy" is a whole group of foods. "Paneer" is one of them. */
+export const isIngredientGroup = (word: string) => GROUPS.has(word.trim().toLowerCase().replace(/[-_]/g, " ").replace(/s$/, ""));
 
 /** Normalise free-form allergen strings into a de-duplicated canonical list. */
 export function normalizeAllergens(input: readonly string[] | undefined | null): Allergen[] {
@@ -62,6 +100,41 @@ export function normalizeAllergens(input: readonly string[] | undefined | null):
   }
   return [...out];
 }
+
+export const isCanonical = (a: string): a is Allergen => (CANONICAL_ALLERGENS as readonly string[]).includes(a);
+const NONE = new Set(["", "none", "no", "nil", "na", "n/a", "nothing", "null", "-", "no allergy", "no allergies"]);
+
+/**
+ * A user's allergies: canonical names where the menu data has a tag, and the user's own word
+ * where it doesn't ("sesame"). Dropping such a word silently would look like it was covered.
+ */
+export function profileAllergens(input: readonly string[] | undefined | null): string[] {
+  const out = new Set<string>();
+  for (const part of (input ?? []).flatMap((raw) => raw.toLowerCase().split(/,|\/|&|;|\band\b|\bor\b/))) {
+    if (NONE.has(part.trim())) continue;
+    const word = part
+      .replace(/\b(?:any|all|allergy|allergies|allergic|to|intolerance|intolerant|products?|items?|free|the|a|an|very|severely|some|raw)\b/g, " ")
+      .replace(/[^\p{L}\p{M}_ -]/gu, " ")
+      .replace(/[\s_-]+/g, " ")
+      .trim()
+      .slice(0, 40);
+    if (!word) continue;
+    const known = normalizeAllergens([word]);
+    const single = known.length ? known : normalizeAllergens([word.replace(/s$/, "")]);
+    single.forEach((a) => out.add(a));
+    if (!single.length) out.add(word.replace(/(?<=\w{3})s$/, ""));
+    if (word === "seafood") out.add("fish"); // our shellfish tag doesn't cover fish
+  }
+  return [...out].slice(0, 20);
+}
+
+/** Allergies the menu data has no tag for. Dishes are only checked by name, which proves little. */
+export const uncheckedAllergens = (allergens: readonly string[]) => allergens.filter((a) => !isCanonical(a) && !normalizeAllergens([a]).length);
+
+export const uncheckedNote = (allergens: readonly string[]): string | null => {
+  const names = uncheckedAllergens(allergens);
+  return names.length ? `Twiggy's menus don't say which dishes contain ${names.join(" or ")}, so no dish can be confirmed free of it. Tell the user.` : null;
+};
 
 const NAME_HINTS: Record<Allergen, RegExp> = {
   peanut: /peanut|groundnut|moongphali/i,
@@ -83,7 +156,8 @@ export function effectiveAllergens(dish: { name: string; allergens: readonly str
 export function allergenConflicts(
   userAllergens: readonly string[],
   dish: { name: string; allergens: readonly string[] },
-): Allergen[] {
-  const user = new Set(normalizeAllergens(userAllergens));
-  return effectiveAllergens(dish).filter((a) => user.has(a));
+): string[] {
+  const contains: string[] = effectiveAllergens(dish);
+  const name = dish.name.toLowerCase();
+  return userAllergens.filter((a) => (isCanonical(a) ? contains.includes(a) : name.includes(a)));
 }

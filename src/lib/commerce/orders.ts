@@ -1,9 +1,9 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { cartItems, carts, orderPreviews, orders, type Order, type OrderLine } from "@/lib/db/schema";
-import { CONFIRMATION_TTL_SECONDS, HIGH_VALUE_THRESHOLD, isHighValue } from "@/lib/kernel";
+import { CONFIRMATION_TTL_SECONDS, HIGH_VALUE_THRESHOLD, isHighValue, uncheckedNote } from "@/lib/kernel";
 import { randomId } from "@/lib/auth/tokens";
-import { cartHash, priceCart, DELIVERY_FEE } from "./cart";
+import { cartHash, lockCart, priceCart, requireDelivers, DELIVERY_FEE } from "./cart";
 import { loadCatalogue } from "./catalogue";
 import type { Actor } from "./context";
 import { CommerceError } from "./errors";
@@ -15,6 +15,7 @@ async function orderableCart(actor: Actor, now: Date) {
   if (!p.lines.length || !p.restaurant) {
     throw new CommerceError("CART_EMPTY", "The cart is empty. Add dishes with add_to_cart first.");
   }
+  requireDelivers(p.restaurant, actor.profile.city);
   if (p.unsafe.length) {
     const first = p.unsafe[0];
     throw new CommerceError(first.code, `Cart contains a dish this user can't have: ${first.reasons.join(" ")}`, {
@@ -72,9 +73,12 @@ export async function previewOrder(actor: Actor, now = new Date()) {
     createdAt: now,
   });
 
+  const allergyWarning = uncheckedNote(actor.profile.allergens);
   const must: string[] = ["Show this summary to the user and get an explicit yes before calling place_order."];
-  if (highValue) must.push(`Total ₹${c.total} is above ₹${HIGH_VALUE_THRESHOLD}: ask the user to confirm this amount specifically, then pass acknowledge_high_value=true.`);
-  if (overBudget) must.push(`Total ₹${c.total} exceeds the user's budget of ₹${actor.profile.budget}: tell the user, and pass acknowledge_over_budget=true only if they still want it.`);
+  if (highValue) must.push(`Total ₹${c.total} is above ₹${HIGH_VALUE_THRESHOLD}: ask the user to confirm this amount specifically. place_order refuses the first call and asks for this second yes; then call it again with acknowledge_high_value=true.`);
+  if (overBudget) must.push(`Total ₹${c.total} exceeds the user's budget of ₹${actor.profile.budget}: tell the user. place_order refuses the first call; call it again with acknowledge_over_budget=true only if they still want it.`);
+
+  if (allergyWarning) must.push(allergyWarning);
 
   return {
     confirmation_id: id,
@@ -90,6 +94,7 @@ export async function previewOrder(actor: Actor, now = new Date()) {
     budget: actor.profile.budget,
     over_budget: overBudget,
     high_value: highValue,
+    ...(allergyWarning ? { allergy_warning: allergyWarning } : {}),
     requires: { acknowledge_high_value: highValue, acknowledge_over_budget: overBudget },
     instructions: must,
   };
@@ -106,6 +111,8 @@ export type PlaceOrderInput = {
 /**
  * The confirmation id is checked HERE, in code, not by the model:
  *   exists + belongs to this user + unused + unexpired + cart unchanged since preview.
+ * Above ₹2,000 or over budget it takes two calls: the first is always refused, even with the
+ * acknowledgements set, so a client can't agree on the user's behalf before asking them.
  * A prompt (or injected restaurant text) can't produce a valid id; only preview_order can.
  */
 export async function placeOrder(actor: Actor, input: PlaceOrderInput, now = new Date()) {
@@ -134,19 +141,27 @@ export async function placeOrder(actor: Actor, input: PlaceOrderInput, now = new
   if (c.hash !== preview.cartHash) {
     throw new CommerceError("CART_CHANGED", "The cart changed after preview. Call preview_order again and re-confirm with the user.");
   }
+  const firstAsk = !preview.ackRequestedAt;
   const missing: string[] = [];
-  if (preview.highValue && !input.acknowledge_high_value) missing.push("acknowledge_high_value");
-  if (preview.total > actor.profile.budget && !input.acknowledge_over_budget) missing.push("acknowledge_over_budget");
+  if (preview.highValue && (firstAsk || !input.acknowledge_high_value)) missing.push("acknowledge_high_value");
+  if (preview.total > actor.profile.budget && (firstAsk || !input.acknowledge_over_budget)) missing.push("acknowledge_over_budget");
   if (missing.length) {
+    if (firstAsk) await db.update(orderPreviews).set({ ackRequestedAt: now }).where(eq(orderPreviews.id, preview.id));
     const code = missing[0] === "acknowledge_high_value" ? "HIGH_VALUE_ACK_REQUIRED" : "OVER_BUDGET_ACK_REQUIRED";
     throw new CommerceError(
       code,
-      `Total ₹${preview.total} needs explicit user confirmation (${missing.join(", ")}). Ask the user again before retrying.`,
+      `Not placed. Total ₹${preview.total} needs a second yes from the user. Tell them the amount and ask again. Only if they agree, call place_order again with the same confirmation_id and ${missing.map((m) => `${m}=true`).join(", ")}.`,
       { missing_acknowledgements: missing, total: preview.total, budget: actor.profile.budget, high_value_threshold: HIGH_VALUE_THRESHOLD },
     );
   }
 
   const order = await db.transaction(async (tx) => {
+    // Checked again under the lock: a dish could have been added since the check above.
+    await lockCart(tx, actor.userId);
+    const inCart = await tx.select().from(cartItems).where(eq(cartItems.userId, actor.userId));
+    if (inCart.length && cartHash(preview.restaurantId, inCart) !== preview.cartHash) {
+      throw new CommerceError("CART_CHANGED", "The cart changed after preview. Call preview_order again and re-confirm with the user.");
+    }
     // Single-use: the conditional update wins exactly once even under concurrent calls.
     const claimed = await tx
       .update(orderPreviews)
@@ -154,6 +169,7 @@ export async function placeOrder(actor: Actor, input: PlaceOrderInput, now = new
       .where(and(eq(orderPreviews.id, preview.id), isNull(orderPreviews.usedAt)))
       .returning({ id: orderPreviews.id });
     if (!claimed.length) throw new CommerceError("CONFIRMATION_USED", "This confirmation_id was already used to place an order.");
+    if (!inCart.length) throw new CommerceError("CART_CHANGED", "The cart was emptied after preview. Nothing was ordered.");
 
     const [o] = await tx
       .insert(orders)

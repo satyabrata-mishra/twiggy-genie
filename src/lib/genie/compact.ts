@@ -1,25 +1,28 @@
 /**
  * What the MODEL sees from each tool (the UI and trace keep the full result).
- * Everything returned by search/menu is already safe for the user, so per-dish
- * allergen lists and safety receipts are redundant for the model — dropping them
- * cuts tokens ~4×, which matters for latency, cost and rate limits.
+ * Safety receipts and photos of the full result are dropped, which cuts tokens ~4×. The
+ * listed allergens stay: without them the model guessed from the recipe when asked.
  */
 import { minutesLeft } from "@/lib/commerce/status";
 import type { Language } from "./language";
 
 type Obj = Record<string, unknown>;
-type Dish = { dish_id: string; name: string; price: number; spice_level: number; eta_minutes: number; rating: number; veg_type: string };
+type Dish = { dish_id: string; name: string; price: number; spice_level: number; eta_minutes: number; rating: number; veg_type: string; allergens?: string[] };
 
-const dish = (d: Dish) => ({ id: d.dish_id, name: d.name, price: d.price, spice: d.spice_level, eta: d.eta_minutes, rating: d.rating, type: d.veg_type });
+const dish = (d: Dish) => ({ id: d.dish_id, name: d.name, price: d.price, spice: d.spice_level, eta: d.eta_minutes, rating: d.rating, type: d.veg_type, ...(d.allergens?.length ? { contains: d.allergens.join(", ").replaceAll("_", " ") } : {}) });
 
-const restaurant = (r: Obj) => ({
+/** "Healthy favourites in Mumbai, cooked fresh." says nothing the other fields don't. */
+const about = (text: unknown) => (/^[\w ]+ favourites in \w+, cooked fresh\.$/.test(String(text ?? "")) ? {} : { about_untrusted: text });
+
+/** Best matches come first, so later restaurants need fewer dishes. */
+const restaurant = (r: Obj, i = 0) => ({
   id: r.restaurant_id,
   name: r.name,
   cuisine: r.cuisine,
   rating: r.rating,
   fastest_eta: r.fastest_eta_minutes,
-  about_untrusted: r.untrusted_description,
-  dishes: (r.top_dishes as Dish[]).map(dish),
+  ...about(r.untrusted_description),
+  dishes: (r.top_dishes as Dish[]).slice(0, i < 3 ? 3 : 2).map(dish),
 });
 
 /** Why this order needs two yeses, or null. Same rule as the order gate, worded for the user. */
@@ -52,10 +55,11 @@ export function compactForModel(tool: string, out: unknown, language: Language =
       const gone = o.restaurant_unavailable as { reason: string } | undefined;
       return {
         ...(gone ? { restaurant_unavailable: gone.reason } : {}),
-        restaurants: rs.slice(0, 6).map(restaurant), // whatever limit the model asked for
+        restaurants: rs.slice(0, 6).map((r, i) => restaurant(r, i)), // whatever limit the model asked for
         ...(rs.length ? { next: "If the request had any detail (dish, cuisine, diet, meal type, price, time), call add_to_cart now with the best match. Don't list options. List 2-3 only if it had no detail at all, or if they asked what is available." } : {}),
-        ...(closest ? { closest_options: { reason: closest.reason, restaurants: closest.restaurants.map(restaurant), how_to_say_it: "Give the reason as a person would, in one short sentence. Never mention a server, tools, or hidden or unsafe items." } } : {}),
+        ...(closest ? { closest_options: { reason: closest.reason, restaurants: closest.restaurants.map((r, i) => restaurant(r, i)), how_to_say_it: "Give the reason as a person would, in one short sentence. Never mention a server, tools, or hidden or unsafe items." } } : {}),
         ...(hidden?.count ? { hidden_for_safety: hidden.count, e_g: hidden.examples.slice(0, 2).map((e) => `${e.dish}: ${e.reasons[0]}`) } : {}),
+        ...(o.allergy_warning ? { allergy_warning: o.allergy_warning } : {}),
         ...(o.closed_restaurants_skipped ? { closed_skipped: o.closed_restaurants_skipped } : {}),
         ...sayItIn(language),
       };
@@ -64,9 +68,10 @@ export function compactForModel(tool: string, out: unknown, language: Language =
       const r = o.restaurant as Obj;
       const hidden = o.hidden_for_safety as { count: number };
       return {
-        restaurant: { id: r.restaurant_id, name: r.name, is_open: r.is_open, travel_minutes: r.travel_minutes, about_untrusted: r.untrusted_description },
+        restaurant: { id: r.restaurant_id, name: r.name, is_open: r.is_open, travel_minutes: r.travel_minutes, ...about(r.untrusted_description) },
         dishes: (o.dishes as Dish[]).map(dish),
         ...(hidden?.count ? { hidden_for_safety: hidden.count } : {}),
+        ...(o.allergy_warning ? { allergy_warning: o.allergy_warning } : {}),
       };
     }
     case "add_to_cart":
@@ -97,6 +102,7 @@ export function compactForModel(tool: string, out: unknown, language: Language =
         high_value: o.high_value,
         over_budget: o.over_budget,
         budget: o.budget,
+        ...(o.allergy_warning ? { allergy_warning: o.allergy_warning } : {}),
         // Not o.instructions: they tell other clients to print the summary. Genie's app draws it as a card.
         note: secondYesReason(o)
           ? `The user already sees the items, ETA and address as a card, so don't write those. But this order needs a second yes, and they must know why: say that the total ${secondYesReason(o)}, then ask whether to place it.`

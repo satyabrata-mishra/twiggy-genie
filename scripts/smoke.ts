@@ -2,7 +2,7 @@
  * npm run smoke -- https://your-app.vercel.app
  *
  * Checks a running deployment the way the hidden tests do: gets eval tokens, connects to
- * /mcp over HTTP and orders. Makes no model calls. Creates two throwaway eval users.
+ * /mcp over HTTP and orders. Makes no model calls. Creates three throwaway eval users.
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -62,12 +62,27 @@ async function main() {
   check("a used id can't order again", again.error, again);
   check("the order can be tracked", (await call("track_order")).status, "no status");
   check("the order can be cancelled", (await call("cancel_order", { order_id: both.find((r) => r.order_id)?.order_id })).status === "CANCELLED", "not cancelled");
+  await Promise.all(Array.from({ length: 6 }, () => call("add_to_cart", { dish_id: dish.dish_id })));
+  const six = await call("view_cart");
+  check("six adds at once all count", six.item_count === 6, six);
   await client.close();
+
+  const big = await connect({ diet: "veg", allergens: ["sesame"], city: "Bengaluru", budget: 5000 });
+  await big.call("add_to_cart", { dish_id: "D0001", quantity: 7 });
+  const large = await big.call("preview_order");
+  const yes = { confirmation_id: large.confirmation_id, acknowledge_high_value: true };
+  const first = await big.call("place_order", yes);
+  check("above ₹2,000, the first call is refused even with the flag", first.error?.code === "HIGH_VALUE_ACK_REQUIRED", first);
+  check("the second call places it", (await big.call("place_order", yes)).order_id, "not placed");
+  check("an allergy the menu can't check is reported", /sesame/.test(large.allergy_warning ?? ""), large);
+  await big.client.close();
 
   const shellfish = await connect({ diet: "nonveg", allergens: ["shellfish"], city: "Chennai", budget: 600 });
   const prawns = await shellfish.call("search_restaurants", { query: "prawn" });
   const unsafe = JSON.stringify((prawns.restaurants ?? []).map((r: { top_dishes?: unknown }) => r.top_dishes)).toLowerCase();
   check("prawns are never offered with a shellfish allergy", !unsafe.includes("prawn") && prawns.hidden_for_safety?.count > 0, prawns);
+  const away = await shellfish.call("add_to_cart", { dish_id: "D0001" });
+  check("a restaurant in another city is refused", away.error?.code === "OUT_OF_AREA", away);
   await shellfish.client.close();
 }
 

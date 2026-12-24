@@ -37,7 +37,9 @@ export async function createUser(input: {
     const [user] = await tx
       .insert(users)
       .values({ email, passwordHash, name: input.name, isEvalUser: input.isEvalUser ?? false })
+      .onConflictDoNothing()
       .returning();
+    if (!user) throw new AuthError("EMAIL_TAKEN", "An account with this email already exists."); // signed up twice at once
     await tx.insert(profiles).values(profileRow(user.id, input.profile));
     await tx.insert(carts).values({ userId: user.id });
     return user;

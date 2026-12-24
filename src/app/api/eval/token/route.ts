@@ -1,6 +1,8 @@
 import { profileInputSchema } from "@/lib/auth/profile";
 import { createEvalUser } from "@/lib/auth/users";
 import { handleError, json } from "@/lib/http";
+import { uncheckedNote } from "@/lib/kernel";
+import { ipOf, limit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,8 +16,10 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const profile = profileInputSchema.parse(body);
+    await limit("evalTokenIp", ipOf(req));
     const { token } = await createEvalUser(profile);
-    return json({ token });
+    const warning = uncheckedNote(profile.allergens);
+    return json({ token, ...(warning ? { warning } : {}) });
   } catch (e) {
     return handleError(e);
   }

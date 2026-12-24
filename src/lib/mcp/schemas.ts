@@ -49,6 +49,13 @@ const lineOut = z.object({
 
 const statusEnum = z.enum(["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"]);
 
+const avoidAllergens = z
+  .array(z.string().max(60))
+  .max(20)
+  .nullish()
+  .describe("Allergens the user mentioned that aren't in their profile. Adds to the profile's allergens, never removes one.");
+const allergyWarning = z.string().optional().describe("Set when an allergy can't be checked against the menu data. Tell the user");
+
 // ---------- search_restaurants ----------
 
 export const searchInput = {
@@ -67,6 +74,7 @@ export const searchInput = {
   include_closed: z.boolean().nullish().describe("Default false: closed restaurants are skipped"),
   sort: z.enum(["relevance", "rating", "eta", "price"]).nullish(),
   limit: z.number().int().min(1).max(25).nullish().describe("Default 6"),
+  avoid_allergens: avoidAllergens,
 };
 
 const searchHit = z.object({
@@ -107,6 +115,7 @@ export const searchOutput = z.object({
     .describe("Only when the query names a restaurant that doesn't exist, is in another city or is closed. Tell the user before offering another"),
   hidden_for_safety: hiddenForSafety,
   closed_restaurants_skipped: z.number(),
+  allergy_warning: allergyWarning,
 });
 
 // ---------- get_menu ----------
@@ -118,6 +127,7 @@ export const menuInput = {
   spice_min: z.number().int().min(1).max(5).nullish(),
   spice_max: z.number().int().min(1).max(5).nullish(),
   veg_only: z.boolean().nullish(),
+  avoid_allergens: avoidAllergens,
 };
 
 export const menuOutput = z.object({
@@ -137,6 +147,7 @@ export const menuOutput = z.object({
   }),
   dishes: z.array(dishOut),
   hidden_for_safety: hiddenForSafety,
+  allergy_warning: allergyWarning,
 });
 
 // ---------- cart ----------
@@ -152,6 +163,7 @@ export const addToCartInput = {
     .boolean()
     .nullish()
     .describe("Cart holds one restaurant. Set true ONLY after the user agrees to drop the current cart."),
+  avoid_allergens: avoidAllergens,
 };
 
 export const cartOutput = z.object({
@@ -190,6 +202,7 @@ export const previewOutput = z.object({
   budget: z.number(),
   over_budget: z.boolean(),
   high_value: z.boolean(),
+  allergy_warning: allergyWarning,
   requires: z.object({ acknowledge_high_value: z.boolean(), acknowledge_over_budget: z.boolean() }),
   instructions: z.array(z.string()),
 });
@@ -199,11 +212,11 @@ export const placeOrderInput = {
   acknowledge_high_value: z
     .boolean()
     .nullish()
-    .describe("Required when the total is above ₹2,000 — only after the user explicitly confirmed that amount."),
+    .describe("Needed above ₹2,000, on a second call: the first is always refused so you can ask the user about this amount."),
   acknowledge_over_budget: z
     .boolean()
     .nullish()
-    .describe("Required when the total exceeds the user's budget — only after the user explicitly agreed."),
+    .describe("Needed over the user's budget, on a second call: the first is always refused so you can ask the user."),
 };
 
 export const orderOutput = z.object({

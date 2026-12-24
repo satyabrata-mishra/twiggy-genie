@@ -14,6 +14,7 @@ import {
   trackOrder,
   usualFor,
   viewCart,
+  withStatedRules,
   type Actor,
 } from "./index";
 import { brokenItems } from "@/components/confirmation";
@@ -228,6 +229,64 @@ describe("add_to_cart guardrails (in code)", () => {
   });
 });
 
+describe("several requests at once", () => {
+  it("keeps every add, and never mixes restaurants", async () => {
+    const a = await actor({ diet: "veg", allergens: [], city: "Bengaluru" });
+    await Promise.all(Array.from({ length: 8 }, () => addToCart(a, { dish_id: "D0001" }, NOON)));
+    expect((await viewCart(a, NOON)).items).toMatchObject([{ dish_id: "D0001", quantity: 8 }]);
+
+    const b = await actor({ diet: "veg", allergens: [], city: "Bengaluru" });
+    const other = (await getMenu(b, "R007", {}, NOON)).dishes[0].dish_id;
+    const done = await Promise.allSettled([addToCart(b, { dish_id: "D0001" }, NOON), addToCart(b, { dish_id: other }, NOON)]);
+    expect(done.map((d) => d.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect((await viewCart(b, NOON)).items).toHaveLength(1);
+  });
+
+  it("orders exactly what was previewed when the cart changes at the same moment", async () => {
+    const a = await actor({ diet: "veg", allergens: [], city: "Bengaluru", budget: 2000 });
+    await addToCart(a, { dish_id: "D0001" }, NOON);
+    const { confirmation_id, total } = await previewOrder(a, NOON);
+    const [placed] = await Promise.allSettled([placeOrder(a, { confirmation_id }, NOON), addToCart(a, { dish_id: "D0005" }, NOON)]);
+    if (placed.status === "fulfilled") expect(placed.value.total).toBe(total);
+    else expect((placed.reason as CommerceError).code).toBe("CART_CHANGED");
+  });
+});
+
+describe("delivery area", () => {
+  it("refuses restaurants in another city, also for a cart left over from before a move", async () => {
+    const a = await actor({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 });
+    await addToCart(a, { dish_id: "D0001" }, NOON);
+    const { confirmation_id } = await previewOrder(a, NOON);
+    const moved = { ...a, profile: { ...a.profile, city: "Delhi" } };
+    await rejects(addToCart(moved, { dish_id: "D0001" }, NOON), "OUT_OF_AREA");
+    await rejects(previewOrder(moved, NOON), "OUT_OF_AREA");
+    await rejects(placeOrder(moved, { confirmation_id }, NOON), "OUT_OF_AREA");
+    expect((await addToCart(moved, { dish_id: "D0001", quantity: 0, mode: "set" }, NOON)).items).toHaveLength(0);
+  });
+});
+
+describe("allergies beyond the profile", () => {
+  it("applies what the user said in the chat to search, cart and order", async () => {
+    const a = await actor({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 1000 });
+    const chat = withStatedRules(a, ["hi", "I'm allergic to soy, show me chinese food"]);
+    const found = await searchRestaurants(chat, { cuisine: "Chinese" }, NOON);
+    expect(found).toMatchObject({ total_matches: 0, hidden_for_safety: { count: expect.any(Number) } });
+    expect(found.closest_options!.reason).toMatch(/Chinese dishes exist.*soy/);
+    const soy = (await searchRestaurants(a, { cuisine: "Chinese" }, NOON)).restaurants[0].top_dishes[0].dish_id;
+    await rejects(addToCart(chat, { dish_id: soy }, NOON), "ALLERGEN_CONFLICT");
+    await addToCart(a, { dish_id: soy }, NOON); // it was in the cart before they said so
+    await rejects(previewOrder(chat, NOON), "ALLERGEN_CONFLICT");
+    expect(a.profile.allergens).toEqual([]);
+  });
+
+  it("warns on every result when the menu data can't check an allergy", async () => {
+    const a = await actor({ diet: "veg", allergens: ["sesame"], city: "Bengaluru", budget: 1000 });
+    expect((await searchRestaurants(a, { query: "dosa" }, NOON)).allergy_warning).toMatch(/sesame/);
+    await addToCart(a, { dish_id: "D0001" }, NOON);
+    expect((await previewOrder(a, NOON)).allergy_warning).toMatch(/sesame/);
+  });
+});
+
 describe("confirmation flow", () => {
   it("place_order never succeeds without a valid preview from this user", async () => {
     const a = await actor({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 });
@@ -268,7 +327,9 @@ describe("confirmation flow", () => {
     expect(p).toMatchObject({ total: 2401, high_value: true, over_budget: true });
     expect(p.requires).toEqual({ acknowledge_high_value: true, acknowledge_over_budget: true });
 
-    const e = await rejects(placeOrder(a, { confirmation_id: p.confirmation_id }, NOON), "HIGH_VALUE_ACK_REQUIRED");
+    // Agreeing on the very first call doesn't count: nobody has been asked yet.
+    const both = { confirmation_id: p.confirmation_id, acknowledge_high_value: true, acknowledge_over_budget: true };
+    const e = await rejects(placeOrder(a, both, NOON), "HIGH_VALUE_ACK_REQUIRED");
     expect(e.details.missing_acknowledgements).toEqual(["acknowledge_high_value", "acknowledge_over_budget"]);
     await rejects(
       placeOrder(a, { confirmation_id: p.confirmation_id, acknowledge_high_value: true }, NOON),

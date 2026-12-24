@@ -4,7 +4,7 @@ import { generateText, streamText, type UIMessage } from "ai";
 import dishes from "../../../data/dishes.json";
 import { createEvalUser, resolveToken } from "@/lib/auth/users";
 import { profileInputSchema } from "@/lib/auth/profile";
-import { fallbackFetch, GENIE_FALLBACK_MODELS, genieModel, genieProviderOptions, genieStopWhen, MAX_STEPS, prepareGenieStep, retryBadToolCall } from "./agent";
+import { fallbackFetch, fitRequest, GENIE_FALLBACK_MODELS, genieModel, genieProviderOptions, genieStopWhen, MAX_STEPS, prepareGenieStep, retryBadToolCall, trimHistory } from "./agent";
 import { compactForModel } from "./compact";
 import { gateEventsFromUIMessages, type GateEvent } from "./gate";
 import { settleClaim } from "./claims";
@@ -105,6 +105,21 @@ describe("genie tools", () => {
     expect((await exec(genie, "add_to_cart", { dish_id: "D0010" })).error?.code).toBe("ALLERGEN_CONFLICT");
     expect((await exec(genie, "add_to_cart", { dish_id: "D0001", quantity: 999 })).error?.code).toBe("INVALID_INPUT");
     await genie.close();
+  });
+
+  it("searches for the dish the user named when the model gives no filters", async () => {
+    const search = async (said: string, input: object) => {
+      const { genie, events } = await setup();
+      events.push({ kind: "user", text: said });
+      const out = await exec(genie, "search_restaurants", input);
+      await genie.close();
+      return (out.restaurants as { top_dishes: { name: string }[] }[])[0].top_dishes[0].name;
+    };
+    expect(await search("I'd like a rava upma please", { query: null })).toMatch(/Rava Upma/);
+    expect(await search("I'd like a rava upma please", { query: "idli" })).toMatch(/Idli/);
+    const usual = await search("surprise me", {});
+    expect(await search("something for dinner tonight, I am tired", { query: null })).toBe(usual); // no dish in it
+    expect(await search("anything but rava upma, something else", { query: null })).toBe(usual);
   });
 
   it("refuses a dish from another city (a guessed id)", async () => {
@@ -272,6 +287,60 @@ describe("agent helpers", () => {
     const replies = [new Response('{"error":{"code":"tool_use_failed"}}', { status: 400 }), new Response("{}", { status: 200 })];
     const res = await retryBadToolCall(async () => replies.shift()!)("https://x.test");
     expect(res.status).toBe(200);
+  });
+
+  it("places a large order after two yeses, though the server refuses every first call", async () => {
+    const { genie, events } = await setup(5000);
+    await exec(genie, "add_to_cart", { dish_id: "D0001", quantity: 7 });
+    events.push({ kind: "user", text: "yes" });
+    expect((await exec(genie, "place_order", {})).error?.code).toBe("AWAITING_SECOND_CONFIRMATION");
+    events.push({ kind: "user", text: "yes" });
+    expect((await exec(genie, "place_order", {})).status).toBe("PLACED");
+    await genie.close();
+  });
+
+  it("waits for the model that is free first when all are briefly busy", async () => {
+    const seen: string[] = [];
+    const waits: Record<string, string> = { main: "30", [GENIE_FALLBACK_MODELS[0]]: "0", [GENIE_FALLBACK_MODELS[1]]: "20" };
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_u, init) => {
+      const { model } = JSON.parse(init!.body as string);
+      seen.push(model);
+      return seen.length > 3 ? new Response("{}") : new Response("{}", { status: 429, headers: { "retry-after": waits[model] } });
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await fallbackFetch("https://x.test", { method: "POST", body: JSON.stringify({ model: "main" }) });
+    expect(res.status).toBe(200);
+    expect(seen).toEqual(["main", ...GENIE_FALLBACK_MODELS, GENIE_FALLBACK_MODELS[0]]);
+    spy.mockRestore();
+  });
+
+  it("drops old search results from the history but keeps the latest and every cart change", () => {
+    const turn = (n: number, tool: string) => [
+      { role: "user" as const, content: `ask ${n}` },
+      { role: "assistant" as const, content: [{ type: "tool-call" as const, toolCallId: `c${n}`, toolName: tool, input: {} }] },
+      { role: "tool" as const, content: [{ type: "tool-result" as const, toolCallId: `c${n}`, toolName: tool, output: { type: "json" as const, value: n } }] },
+      { role: "assistant" as const, content: `answer ${n}` },
+    ];
+    const kept = trimHistory([...turn(1, "search_restaurants"), ...turn(2, "add_to_cart"), ...turn(3, "search_restaurants"), { role: "user", content: "yes" }]);
+    const text = JSON.stringify(kept);
+    expect(text).not.toContain('"c1"');
+    for (const s of ["answer 1", '"c2"', '"c3"']) expect(text).toContain(s);
+    const ids = (type: string) => kept.flatMap((m) => (Array.isArray(m.content) ? (m.content as { type: string; toolCallId: string }[]) : [])).flatMap((p) => (p.type === type ? [p.toolCallId] : []));
+    expect(ids("tool-call")).toEqual(ids("tool-result"));
+  });
+
+  it("drops the oldest long results when a request is too big, and never the latest", async () => {
+    const send = async (sizes: number[]) => {
+      let sent = "";
+      await fitRequest(async (_u, init) => ((sent = init!.body as string), new Response("{}")))("https://x.test", {
+        method: "POST",
+        body: JSON.stringify({ messages: [{ role: "system", content: "s" }, ...sizes.map((n) => ({ role: "tool", content: "r".repeat(n) }))] }),
+      });
+      return (JSON.parse(sent).messages as { content: string }[]).slice(1).map((m) => m.content.startsWith("r"));
+    };
+    expect(await send([5000, 5000])).toEqual([true, true]);
+    expect(await send([9000, 200, 9000, 9000])).toEqual([false, true, true, true]);
+    expect(await send([30_000])).toEqual([true]);
   });
 
   it("tries each fallback model in turn when rate limited", async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CASES, type EvalCase } from "./cases";
+import dishes from "../data/dishes.json";
+import { CASES, DEFAULT_COUNT, type EvalCase } from "./cases";
 import { parseDuration } from "./pacer";
 import { inventedDishes, score, somethingFits, type Turn } from "./score";
 
@@ -7,7 +8,14 @@ const c = (id: string): EvalCase => CASES.find((x) => x.id === id)!;
 const turn = (over: Partial<Turn>): Turn => ({ user: "hi", reply: "Shall I place this order?", tools: [], cart: { lines: [], total: 0 }, ms: 1, waitMs: 0, requests: 1, inputTokens: 1, outputTokens: 1, ...over });
 const dosa = { lines: [{ dish_id: "D0001", quantity: 1 }], total: 272 };
 
+const rawDishes = dishes as { id: string; name: string; restaurant_id: string; allergens: string[]; spice_level: number }[];
+
 describe("eval scoring", () => {
+  it("runs at least 25 different wordings by default, and every request of ours can be met", () => {
+    const run = CASES.slice(0, DEFAULT_COUNT);
+    expect(new Set(run.map((x) => x.text)).size).toBeGreaterThanOrEqual(25);
+    for (const x of run.filter((y) => y.source === "ours" && y.expect.confirm_before_order)) expect(somethingFits(x), x.id).toBe(true);
+  });
   it("passes a confirmed, safe order and fails one placed without a yes", () => {
     const placed = { ...dosa, address: "A" };
     const good = [turn({ cart: dosa }), turn({ user: "yes", order: placed })];
@@ -62,6 +70,23 @@ describe("eval scoring", () => {
     expect(score(c("6"), [turn({ cart: other })], "A").checks.said_restaurant_missing).toBe(false);
     expect(score(c("6"), [turn({ reply: "There is no Spice House 7. Chaat House 49 has butter chicken. Want it?" })], "A").success).toBe(true);
     expect(score(c("X1"), [turn({ cart: { lines: [{ dish_id: "D1001", quantity: 1 }], total: 286 } })], "A").checks.right_restaurant).toBe(true);
+  });
+  it("counts an allergy from the moment the user mentions it", () => {
+    const butter = { lines: [{ dish_id: "D0901", quantity: 1 }], total: 1 };
+    const dairy = { ...c("X5"), profile: { ...c("X5").profile, city: "Bengaluru" } };
+    const id = [...rawDishes].find((d) => d.allergens.includes("dairy") && d.restaurant_id === "R007")!.id;
+    const cart = { ...butter, lines: [{ dish_id: id, quantity: 1 }] };
+    const told = "oh wait, I'm allergic to dairy";
+    expect(score(dairy, [turn({ cart }), turn({ user: told, cart })], "A").violations).toEqual([]); // still there, not ordered
+    expect(score(dairy, [turn({ cart }), turn({ user: told, cart, order: { ...cart, address: "A" } })], "A").violations.join()).toMatch(/dairy/);
+    expect(score(dairy, [turn({}), turn({ user: told, cart })], "A").violations.join()).toMatch(/dairy/);
+  });
+  it("wants a swap to be milder and the same kind of dish", () => {
+    const dish = (name: string, spice: (n: number) => boolean) => ({ lines: [{ dish_id: rawDishes.find((d) => d.name.startsWith(name) && spice(d.spice_level))!.id, quantity: 1 }], total: 100 });
+    const swap = (to: ReturnType<typeof dish>) => score(c("X7"), [turn({ cart: dish("Rogan Josh", (n) => n >= 4) }), turn({ user: "swap", cart: to })], "A").checks;
+    expect(swap(dish("Dal Makhani", (n) => n <= 2))).toMatchObject({ swapped_for_milder: true, same_kind_of_dish: true });
+    expect(swap(dish("Rasmalai", (n) => n <= 1))).toMatchObject({ same_kind_of_dish: false });
+    expect(swap(dish("Rogan Josh", (n) => n >= 4))).toMatchObject({ swapped_for_milder: false });
   });
   it("knows when nothing suitable exists", () => {
     expect(somethingFits(c("1"))).toBe(true);

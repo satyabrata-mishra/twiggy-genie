@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { allergenLabel } from "./food-rules";
 import { Cross } from "./icons";
 
@@ -25,6 +26,13 @@ const chip = (on: boolean) => `${chipBase} ${on ? "border-leaf bg-leaf text-leaf
 const avoidChip = (on: boolean) => `${chipBase} flex items-center gap-1 ${on ? "border-chili bg-chili-soft font-medium text-chili" : chipOff}`;
 
 export function ProfileFields({ value, allergyError, addressNote, onChange }: { value: ProfileDraft; allergyError: string | null; addressNote?: string | null; onChange: (p: ProfileDraft) => void }) {
+  const [other, setOther] = useState("");
+  const own = (value.allergens ?? []).filter((a) => !ALLERGENS.includes(a)); // typed by the user, not on our menus
+  const addOther = () => {
+    const typed = other.split(/,|\band\b/i).map((a) => a.trim().toLowerCase()).filter(Boolean);
+    setOther("");
+    if (typed.length) set({ allergens: [...new Set([...(value.allergens ?? []), ...typed])] });
+  };
   const set = (patch: Partial<ProfileDraft>) => onChange({ ...value, ...patch });
   return (
     <div className="space-y-4">
@@ -41,7 +49,7 @@ export function ProfileFields({ value, allergyError, addressNote, onChange }: { 
       <fieldset aria-describedby={allergyError ? "allergy-error" : undefined}>
         <legend className="mb-2 text-sm font-medium">Allergies: never show me</legend>
         <div className="flex flex-wrap gap-2">
-          {ALLERGENS.map((a) => {
+          {[...ALLERGENS, ...own].map((a) => {
             const picked = value.allergens ?? [];
             const on = picked.includes(a);
             const next = on ? picked.filter((x) => x !== a) : [...picked, a];
@@ -56,6 +64,21 @@ export function ProfileFields({ value, allergyError, addressNote, onChange }: { 
             No allergies
           </button>
         </div>
+        <input
+          aria-label="Another allergy"
+          placeholder="Another allergy, e.g. sesame"
+          maxLength={60}
+          className={inputCls}
+          value={other}
+          onChange={(e) => setOther(e.target.value)}
+          onBlur={addOther}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault(); // Enter would submit the whole form
+            addOther();
+          }}
+        />
+        {own.length > 0 && <p className="mt-2 text-sm text-muted">Restaurants don&apos;t tell us about {own.join(" or ")}, so Genie can&apos;t check dishes for it. Ask the restaurant before you order.</p>}
         {allergyError && (
           <p id="allergy-error" role="alert" className="mt-2 text-sm text-chili">
             {allergyError}

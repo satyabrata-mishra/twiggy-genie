@@ -15,6 +15,13 @@
       "when": 1797837726217,
       "tag": "0001_order_timing",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798088398609,
+      "tag": "0002_order_ack_and_rate_limits",
+      "breakpoints": true
     }
   ]
 }

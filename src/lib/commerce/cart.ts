@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { getDb } from "@/lib/db";
+import { getDb, type DB } from "@/lib/db";
 import { cartItems, carts, type Dish, type Restaurant } from "@/lib/db/schema";
 import {
   checkDish,
@@ -9,6 +9,7 @@ import {
   MAX_QUANTITY_PER_LINE,
   safetyReceipt,
   travelMinutes,
+  uncheckedNote,
 } from "@/lib/kernel";
 import { getDish, getRestaurant, loadCatalogue, restaurantOpen } from "./catalogue";
 import { locationOf, policyOf, type Actor } from "./context";
@@ -23,14 +24,34 @@ type CartState = { restaurant: Restaurant | null; lines: CartLine[] };
 async function readCart(userId: string): Promise<CartState> {
   const db = await getDb();
   const cat = await loadCatalogue();
-  const cart = await db.query.carts.findFirst({ where: eq(carts.userId, userId) });
   const rows = await db.select().from(cartItems).where(eq(cartItems.userId, userId));
   const lines = rows
     .map((r) => ({ dish: cat.dishes.get(r.dishId)!, quantity: r.quantity }))
     .filter((l) => l.dish)
     .sort((a, b) => a.dish.id.localeCompare(b.dish.id));
-  const restaurant = cart?.restaurantId && lines.length ? (cat.restaurants.get(cart.restaurantId) ?? null) : null;
+  const restaurant = lines.length ? (cat.restaurants.get(lines[0].dish.restaurantId) ?? null) : null;
   return { restaurant, lines };
+}
+
+type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+
+/**
+ * Makes cart changes for one user happen one at a time. Without it, two adds at once both
+ * read an empty cart, and it could end up holding dishes from two restaurants.
+ */
+export async function lockCart(tx: Tx, userId: string) {
+  await tx.insert(carts).values({ userId }).onConflictDoNothing();
+  await tx.select({ id: carts.userId }).from(carts).where(eq(carts.userId, userId)).for("update");
+}
+
+/** Other cities are hundreds of km away, so their restaurants can't deliver here. */
+export function requireDelivers(r: Restaurant, city: string) {
+  if (r.city === city) return;
+  throw new CommerceError("OUT_OF_AREA", `${r.name} is in ${r.city} and doesn't deliver to ${city}. Tell the user, and offer something from a restaurant in ${city} instead.`, {
+    restaurant_id: r.id,
+    restaurant_city: r.city,
+    user_city: city,
+  });
 }
 
 /** Hash of exactly what is in the cart. A confirmation id is bound to this. */
@@ -62,6 +83,7 @@ export async function addToCart(actor: Actor, input: AddToCartInput, now = new D
   }
   const dish = await getDish(input.dish_id);
   const db = await getDb();
+  const cat = await loadCatalogue();
   const removing = mode === "set" && qty === 0;
 
   if (!removing) {
@@ -76,6 +98,7 @@ export async function addToCart(actor: Actor, input: AddToCartInput, now = new D
       });
     }
     const r = await getRestaurant(dish.restaurantId);
+    requireDelivers(r, actor.profile.city);
     const open = restaurantOpen(r, now);
     if (!open.open) {
       throw new CommerceError("RESTAURANT_CLOSED", `${r.name} is not taking orders right now (${open.reason}).`, {
@@ -86,18 +109,19 @@ export async function addToCart(actor: Actor, input: AddToCartInput, now = new D
   }
 
   await db.transaction(async (tx) => {
-    const cart = await tx.query.carts.findFirst({ where: eq(carts.userId, actor.userId) });
-    if (!cart) await tx.insert(carts).values({ userId: actor.userId });
+    await lockCart(tx, actor.userId);
     const existing = await tx.select().from(cartItems).where(eq(cartItems.userId, actor.userId));
 
-    if (!removing && existing.length && cart?.restaurantId && cart.restaurantId !== dish.restaurantId) {
+    const otherId = existing.map((e) => cat.dishes.get(e.dishId)?.restaurantId).find((id) => id && id !== dish.restaurantId);
+
+    if (!removing && otherId) {
       if (!input.replace_cart) {
-        const other = (await loadCatalogue()).restaurants.get(cart.restaurantId);
+        const other = cat.restaurants.get(otherId);
         throw new CommerceError(
           "CART_RESTAURANT_CONFLICT",
-          `Your cart has items from ${other?.name ?? cart.restaurantId}. A cart can only hold one restaurant. ` +
+          `Your cart has items from ${other?.name ?? otherId}. A cart can only hold one restaurant. ` +
             `Ask the user, then call add_to_cart again with replace_cart=true to start a new cart.`,
-          { cart_restaurant_id: cart.restaurantId },
+          { cart_restaurant_id: otherId },
         );
       }
       await tx.delete(cartItems).where(eq(cartItems.userId, actor.userId));
@@ -129,12 +153,6 @@ export async function addToCart(actor: Actor, input: AddToCartInput, now = new D
   return viewCart(actor, now);
 }
 
-export async function clearCart(userId: string) {
-  const db = await getDb();
-  await db.delete(cartItems).where(eq(cartItems.userId, userId));
-  await db.update(carts).set({ restaurantId: null, updatedAt: new Date() }).where(eq(carts.userId, userId));
-}
-
 /** Everything preview_order needs, computed once. Lines are re-checked against the kernel. */
 export async function priceCart(actor: Actor, now = new Date()) {
   const { restaurant, lines } = await readCart(actor.userId);
@@ -160,11 +178,13 @@ export async function viewCart(actor: Actor, now = new Date()) {
   const budget = actor.profile.budget;
   const warnings: string[] = [];
   if (p.open && !p.open.open) warnings.push(`${p.restaurant!.name} is closed right now (${p.open.reason}).`);
-  // Not refused: MCP clients may use any dataset id. Genie itself does refuse (genie/tools.ts).
+  // Left over from before the user moved. It can't be ordered (OUT_OF_AREA), only removed.
   if (p.restaurant && p.restaurant.city !== actor.profile.city) {
     warnings.push(`${p.restaurant.name} is in ${p.restaurant.city}, not ${actor.profile.city}. Delivery takes about ${p.prep + p.travel} minutes. Tell the user.`);
   }
   if (p.unsafe.length) warnings.push(`Remove unsafe items before ordering: ${p.unsafe.map((u) => u.name).join(", ")}.`);
+  const allergyWarning = p.lines.length ? uncheckedNote(actor.profile.allergens) : null;
+  if (allergyWarning) warnings.push(allergyWarning);
   if (p.lines.length && p.total > budget) warnings.push(`Total ₹${p.total} is over the user's budget of ₹${budget}.`);
   if (isHighValue(p.total)) warnings.push(`Total is above ₹${HIGH_VALUE_THRESHOLD}; the user must confirm this amount explicitly.`);
 

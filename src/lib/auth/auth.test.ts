@@ -48,6 +48,13 @@ describe("POST /api/eval/token", () => {
     expect((await resolveToken(token, "api"))!.profile).toMatchObject({ diet: "eggetarian", budget: 500 });
   });
 
+  it("keeps an allergy the menu can't check, and says so", async () => {
+    const body = await (await post({ diet: "veg", allergens: ["sesame", "none", "peanut"], city: "Delhi" })).json();
+    expect((await resolveToken(body.token, "api"))!.profile.allergens.sort()).toEqual(["peanut", "sesame"]);
+    expect(body.warning).toMatch(/sesame/);
+    expect(await (await post({ diet: "veg", allergens: ["peanut"], city: "Delhi" })).json()).toEqual({ token: expect.any(String) });
+  });
+
   it("rejects bad input with 400", async () => {
     expect((await post({ diet: "keto", city: "Pune" })).status).toBe(400);
     expect((await post({ diet: "veg", city: "Atlantis" })).status).toBe(400);

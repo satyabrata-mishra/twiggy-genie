@@ -1,6 +1,6 @@
 import { getDb } from "@/lib/db";
 import { dishes, restaurants, type Dish, type Restaurant } from "@/lib/db/schema";
-import { checkDish, distanceKm, openState, safetyReceipt, travelMinutes, type Violation } from "@/lib/kernel";
+import { checkDish, distanceKm, openState, safetyReceipt, travelMinutes, uncheckedNote, type Violation } from "@/lib/kernel";
 import { CommerceError } from "./errors";
 import { locationOf, policyOf, type Actor } from "./context";
 
@@ -112,8 +112,12 @@ function matchesTokens(tokens: string[], dish: Dish, r: Restaurant, any = false)
  */
 async function dishesAskedFor(query = ""): Promise<string[]> {
   const parts = query.split(/[,;/&+\n]|\b(?:and|or|aur|ya)\b/i).map((p) => p.trim()).filter((p) => parseQuery(p).tokens.length);
-  if (parts.length !== 1) return parts;
-  const words = new Set(parseQuery(query).tokens);
+  return parts.length === 1 ? dishNamesIn(query) : parts;
+}
+
+/** Dishes on our menus, in any city, whose whole name is in the text. */
+export async function dishNamesIn(text: string): Promise<string[]> {
+  const words = new Set(parseQuery(text).tokens);
   const names = new Set([...(await loadCatalogue()).dishes.values()].map((d) => d.name.replace(/ \([^)]*\)$/, "")));
   return [...names].filter((n) => {
     const t = parseQuery(n).tokens;
@@ -193,6 +197,12 @@ export async function dishFacts(ids: string[]): Promise<Record<string, DishFacts
       return d ? [[id, { rating: d.rating, cuisine: cat.restaurants.get(d.restaurantId)!.cuisine }]] : [];
     }),
   );
+}
+
+/** Set when the user has an allergy our menu data can't check. */
+function allergyWarning(actor: Actor): { allergy_warning?: string } {
+  const note = uncheckedNote(actor.profile.allergens);
+  return note ? { allergy_warning: note } : {};
 }
 
 const reasonsOf = (v: Violation[]) => v.map((x) => x.message);
@@ -300,6 +310,14 @@ export async function searchRestaurants(actor: Actor, f: SearchFilters, now = ne
           missing.map((p) => `No dish matches "${p.name}" in ${actor.profile.city}. `).join("") +
           "Tell the user the reason for each, then offer these instead. ";
       }
+    }
+  }
+  if (!strict.applied.query_terms.length && f.cuisine) {
+    // Only a cuisine was asked for: "Chinese" with a soy allergy.
+    const whole = await runSearch(actor, { cuisine: f.cuisine, include_closed: true }, now);
+    if (whole.total_matches === 0 && whole.hidden_for_safety.count > 0) {
+      strict = { ...strict, hidden_for_safety: whole.hidden_for_safety };
+      because = `${f.cuisine} dishes exist, but every one is unsafe for this user, for example: ${whole.hidden_for_safety.examples[0].reasons[0]} Tell the user that this is why, then offer these instead. `;
     }
   }
   const attempts: { reason: string; filters: SearchFilters; any?: boolean }[] = [
@@ -415,6 +433,7 @@ async function runSearch(actor: Actor, f: SearchFilters, now: Date, anyToken = f
     total_matches: results.length,
     restaurants: results.slice(0, limit).map(({ _score, ...r }) => (void _score, r)),
     hidden_for_safety: { count: blockedCount, examples: blocked },
+    ...allergyWarning(actor),
     closed_restaurants_skipped: closedSkipped,
   };
 }
@@ -473,5 +492,6 @@ export async function getMenu(actor: Actor, restaurantId: string, f: MenuFilters
     },
     dishes: shown,
     hidden_for_safety: { count: hidden.length, examples: hidden.slice(0, 5) },
+    ...allergyWarning(actor),
   };
 }

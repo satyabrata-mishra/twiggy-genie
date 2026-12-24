@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import { AuthError } from "@/lib/auth/users";
 import { authenticate } from "@/lib/auth/session";
 import { CommerceError, type Actor } from "@/lib/commerce";
+import { RateLimitError } from "@/lib/rate-limit";
 
 export function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status });
@@ -20,6 +21,11 @@ export function handleError(e: unknown) {
       e.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "),
       400,
     );
+  }
+  if (e instanceof RateLimitError) {
+    const res = errorJson("RATE_LIMITED", e.message, 429);
+    res.headers.set("retry-after", String(e.retryAfter));
+    return res;
   }
   if (e instanceof AuthError) {
     const status = e.code === "EMAIL_TAKEN" ? 409 : 401;

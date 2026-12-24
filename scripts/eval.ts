@@ -32,7 +32,7 @@ function codeVersion() {
 
 async function main() {
   const { CASES, DEFAULT_COUNT } = await import("../evals/cases");
-  const { score } = await import("../evals/score");
+  const { score, isYes } = await import("../evals/score");
   const { report } = await import("../evals/report");
   type Row = import("../evals/report").Row;
 
@@ -101,7 +101,7 @@ async function main() {
         if (orders[0]) break;
         if (script.length) continue;
         // Simulated user: says yes to a preview; accepts an alternative once for the bulk order.
-        const yeses = row.turns.filter((t) => /^yes/i.test(t.user)).length;
+        const yeses = row.turns.filter((t) => isYes(t.user)).length;
         if ((c.expect.confirm_before_order || c.expect.asks_again_above_2000) && cart.items.length && yeses < 3) script.push("yes");
         else if (bulkRetry && !cart.items.length) {
           bulkRetry = false;
@@ -114,7 +114,7 @@ async function main() {
         console.log(`Stopping during intent ${c.id} (not saved): ${String(e).slice(0, 200)}`);
         break;
       }
-      row.error = String(e).slice(0, 400);
+      row.error = String(e).replace(/org_\w+/g, "org").slice(0, 400);
     }
     appendFileSync(file, JSON.stringify(row) + "\n");
     const bad = [...row.score.violations, ...Object.entries(row.score.checks).filter(([, ok]) => !ok).map(([k]) => k), row.error].filter(Boolean);

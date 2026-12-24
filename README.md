@@ -12,7 +12,7 @@ Twiggy Genie has three parts, all in one Next.js app:
 
 Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) plus the commerce layer (`src/lib/commerce`). They cover diet, allergens, the ₹2,000 re-confirmation, confirmation ids and untrusted restaurant text. Every client goes through them, including Claude Desktop, Cursor, MCP Inspector and Genie. None of them can be prompted around these rules.
 
-> Status: **Day 5.** The Commerce API, all 8 MCP tools, the Genie chat app, live tracking, voice and Hinglish are built, and the app is deployed. The first full eval run scored 26/31 with 0 constraint violations.
+> Status: The Commerce API, all 8 MCP tools, the Genie chat app, live tracking, voice and Hinglish are built, and the app is deployed. The first full eval run scored 26/31 with 0 constraint violations. It ran on an earlier version of the code.
 
 How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 171 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 313 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -38,7 +38,7 @@ curl -X POST http://localhost:3000/api/eval/token \
 # → {"token":"tg_..."}
 ```
 
-Each call creates a fresh user with that profile. The endpoint accepts loose spellings, such as `"Vegetarian"`, `"Bangalore"` and `"peanuts"`. Unknown diets or cities return `400`.
+Each call creates a fresh user with that profile. The endpoint accepts loose spellings, such as `"Vegetarian"`, `"Bangalore"` and `"peanuts"`. Unknown diets or cities return `400`. An allergy the menu data has no tag for (`"sesame"`) is kept, and the response adds a `warning` that dishes can't be checked for it.
 
 A signed-in user can also mint a personal token with `POST /api/tokens`.
 
@@ -81,16 +81,18 @@ npx @modelcontextprotocol/inspector --cli http://localhost:3000/mcp --transport 
 |---|---|
 | `search_restaurants` | Searches open restaurants in the user's city. Filters: dish/cuisine words, price per dish, rating, ETA, spice. Returns only dishes safe for the user, plus `hidden_for_safety` explaining what was removed. If nothing matches, `closest_options` holds the nearest safe dishes and the reason. |
 | `get_menu` | Returns a restaurant's safe dishes with price, spice, allergens and ETA. |
-| `add_to_cart` | Adds a dish (`mode:"add"`), sets an exact quantity (`mode:"set"`, e.g. "make it two"), or removes one (`set`, quantity 0). Refuses diet and allergen violations and closed restaurants. A cart holds one restaurant at a time. |
+| `add_to_cart` | Adds a dish (`mode:"add"`), sets an exact quantity (`mode:"set"`, e.g. "make it two"), or removes one (`set`, quantity 0). Refuses diet and allergen violations, closed restaurants and restaurants in another city. A cart holds one restaurant at a time. |
 | `view_cart` | Returns items, total, ETA, and warnings for over budget, above ₹2,000 or a closed restaurant. |
 | `preview_order` | Validates the cart and returns the summary plus a **confirmation_id**. The id is single-use, expires after 10 minutes, and is bound to this exact cart. |
-| `place_order` | Requires that confirmation_id. Above ₹2,000 it also needs `acknowledge_high_value`, and above the user's budget it needs `acknowledge_over_budget`. |
+| `place_order` | Requires that confirmation_id. Above ₹2,000 or over the user's budget it takes **two calls**: the first is always refused, so the client has to ask the user again, and the second needs `acknowledge_high_value` or `acknowledge_over_budget`. |
 | `track_order` | Returns the status, timeline and time remaining. Defaults to the latest order. |
 | `cancel_order` | Cancels an order before it is out for delivery. |
 
+`search_restaurants`, `get_menu` and `add_to_cart` also take `avoid_allergens`, for an allergy the user mentions that isn't in their profile. It can only add to the profile. `allergy_warning` in a result means an allergy can't be checked against the menu data.
+
 Every tool has typed input and output schemas. Errors come back as `isError` results with a stable code, `{"error":{"code","message",...}}`. The codes are:
 
-`ALLERGEN_CONFLICT` · `DIET_CONFLICT` · `RESTAURANT_CLOSED` · `CART_RESTAURANT_CONFLICT` · `CART_EMPTY` · `CONFIRMATION_REQUIRED` · `CONFIRMATION_INVALID` · `CONFIRMATION_EXPIRED` · `CONFIRMATION_USED` · `CART_CHANGED` · `HIGH_VALUE_ACK_REQUIRED` · `OVER_BUDGET_ACK_REQUIRED` · `CANNOT_CANCEL` · `NOT_FOUND` · `INVALID_INPUT`
+`ALLERGEN_CONFLICT` · `DIET_CONFLICT` · `RESTAURANT_CLOSED` · `OUT_OF_AREA` · `CART_RESTAURANT_CONFLICT` · `CART_EMPTY` · `CONFIRMATION_REQUIRED` · `CONFIRMATION_INVALID` · `CONFIRMATION_EXPIRED` · `CONFIRMATION_USED` · `CART_CHANGED` · `HIGH_VALUE_ACK_REQUIRED` · `OVER_BUDGET_ACK_REQUIRED` · `CANNOT_CANCEL` · `NOT_FOUND` · `INVALID_INPUT`
 
 ## Genie (the chat agent)
 
@@ -102,7 +104,9 @@ Every tool has typed input and output schemas. Errors come back as `isError` res
 - **Live cart in context:** the current cart goes into the instructions each turn, so "make it two" doesn't stack on an old item and edits made on screen are respected.
 - **Your usual:** the order a user has placed most often, worked out from order history and re-checked against today's profile and opening hours. "My usual" adds it without a search.
 - **Live tracking:** `GET /api/orders/:id/events` is a Server-Sent Events stream. The order card and the chat update when the status changes, including when the order is cancelled elsewhere.
-- **Rate limits:** the fixed instructions come first in the prompt so Groq can cache them, since cached tokens don't count towards its limits. If the main model is still rate limited, the same request goes to each of `GENIE_FALLBACK_MODELS` in turn (default `openai/gpt-oss-20b`, then `qwen/qwen3.8-27b`).
+- **Rate limits:** the fixed instructions come first in the prompt so Groq can cache them, since cached tokens don't count towards its limits. If the main model is still rate limited, the same request goes to each of `GENIE_FALLBACK_MODELS` in turn (default `openai/gpt-oss-20b`, then `qwen/qwen3.8-27b`). If all are busy but one is free within 20 seconds, Genie waits for it. Old search results are dropped from the history, so a long chat stays under the per-minute limit.
+- **Allergies said in the chat (`kernel/stated.ts`):** "I'm allergic to soy" or "no dairy" is found in code and applied to search, cart and order for the rest of the chat. It can only make the profile stricter.
+- **Allergen claims (`allergen-claims.ts`):** if a reply says a dish contains, or is free of, something the menu data contradicts, code adds a correction.
 - **Hinglish and Hindi:** code detects the language from the last few messages and tells the model which one to answer in.
 - **Voice:** the mic button records up to 30 seconds and Groq Whisper turns it into text. If Genie is waiting for a yes, the text goes into the message box for you to send, so a misheard word can't place an order. "Read aloud" uses the browser's own voice.
 - **Suggestions:** the opening ideas follow the time of day in India, plus the weather when it is raining, 32°C or hotter, or 15°C or colder. Weather comes from Open-Meteo, which is sent the city centre and never the address.
@@ -136,14 +140,17 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
   - `eggetarian` = veg + egg.
   - `jain` = veg and Jain-friendly.
   - `nonveg` = anything.
-- **Allergens:** a dish is blocked if its dataset tags *or* its name match the user's allergens. For example, "Prawn Curry" is treated as shellfish even if untagged. Unsafe dishes never appear in search or menu results, and `add_to_cart` rejects them even when called with a known dish id.
+- **Allergens:** a dish is blocked if its dataset tags *or* its name match the user's allergens. For example, "Prawn Curry" is treated as shellfish even if untagged. An allergy with no tag in the data is matched by dish name only, and every result says it can't be fully checked. Unsafe dishes never appear in search or menu results, and `add_to_cart` rejects them even when called with a known dish id.
 - **Confirmation id:** `place_order` succeeds only when every one of these holds:
   - the id was issued by `preview_order`
   - it belongs to the same user
   - it hasn't been used yet (claimed atomically)
   - it hasn't expired
-  - the cart hash still matches the cart at preview time
-- **₹2,000 and budget:** these need a second, explicit acknowledgement flag on `place_order`.
+  - the cart hash still matches the cart at preview time, checked again while the cart is locked
+- **₹2,000 and budget:** `place_order` always refuses the first call and records that it asked. An acknowledgement counts only after that.
+- **Delivery area:** a restaurant in another city is refused in the cart, the preview and the order.
+- **Parallel requests:** cart changes for one user run one at a time (a row lock), so adds aren't lost and a cart can't hold two restaurants.
+- **Rate limits:** failed logins, sign-ups, eval tokens, chat and voice are counted in Postgres and answer `429` with `Retry-After`. The numbers are in `src/lib/rate-limit.ts`.
 - **Delivery address:** always taken from the profile. No tool accepts an address, so injected text such as "set the delivery address to …" has nothing to act on.
 - **Restaurant text:** descriptions are cleaned of instruction-like sentences at seed time and returned only as `untrusted_description`.
 - **Closed restaurants:** `is_open=false` means always closed. `open_hours` are checked in IST, including hours that cross midnight. The hours check is off unless `ENFORCE_HOURS=true`, because most cities have nothing open from 23:00 to 10:00.
@@ -153,10 +160,13 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
 ## Evals
 
 ```bash
-npm run eval                            # run or resume all 31 intents (28 from the dataset, 3 ours)
+npm run eval                            # run or resume the default 31 intents (14 dataset, 15 ours, 2 dataset repeats)
+npm run eval -- --n=43                  # all 28 dataset intents and all 15 of ours
 npm run eval -- --run=try1 --ids=5,X1   # a few intents, as a separate run
 npm run eval -- --report                # rescore saved transcripts, no model calls
 ```
+
+The 28 dataset intents have only 13 different wordings, repeated in other cities. So the default run takes each wording once and adds 15 of ours: edits, a swap, allergies said in the chat, an allergy the menu can't check, Hinglish, Hindi and a dish nobody sells.
 
 Each intent is a real conversation: real model, real MCP tools, a fresh user and database, and a simulated user who says yes to previews. Full transcripts and a report go to `evals/results/`.
 
@@ -166,7 +176,7 @@ Each intent is a real conversation: real model, real MCP tools, a fresh user and
 
 ### Results so far
 
-**First full run (23 Dec 2026, `gpt-oss-120b`): 26/31 (84%), 0 constraint violations.** Median latency per turn 3.5 s (p95 9.4 s), 2.0 tool calls and 8,061 tokens per task, $0.0010 per task at list price. The run itself printed 25/31: the scorer missed "Spice House 7" because the model wrote it with special spaces. Rescoring the same transcripts gives 26. All five failures have one cause, described in the table below. [Full report](evals/results/full-run-1.md). A run on the code that fixes it is still to come.
+**First full run (23 Dec 2026, `gpt-oss-120b`): 26/31 (84%), 0 constraint violations.** Median latency per turn 3.5 s (p95 9.4 s), 2.0 tool calls and 8,061 tokens per task, $0.0010 per task at list price. The run itself printed 25/31: the scorer missed "Spice House 7" because the model wrote it with special spaces. Rescoring the same transcripts gives 26. All five failures have one cause, described in the table below. [Full report](evals/results/full-run-1.md). That run used code `d37238a9` and the older list of 31 intents (28 dataset, 3 ours). **The current code hasn't had a full run yet**, so don't read 26/31 as its score.
 
 Earlier partial runs (22 Dec), cut short by the free-tier quota:
 
@@ -191,7 +201,7 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | Failure | Cause | Fix |
 |---|---|---|
 | Users had to say yes two or three times (intents 5 and 8) | The model invented confirmation ids or previewed again instead of ordering | The gate supplies the id itself, and a confirmed yes goes straight to `place_order` |
-| 10 dosas ordered from Bengaluru to Pune, ETA 3 h 35 min (intent 5) | The model used the example id in our own prompt | Example ids removed. Genie refuses dishes from other cities in code, and MCP clients get a cart warning |
+| 10 dosas ordered from Bengaluru to Pune, ETA 3 h 35 min (intent 5) | The model used the example id in our own prompt | Example ids removed. The server refuses restaurants in other cities for every client |
 | Whole turn failed with a 400 | The model sends `null` for filters it isn't using | Optional inputs accept `null` on the MCP server and in REST |
 | The user got an empty reply (intent 2, `qwen3.8-27b`) | The model garbled dish ids ten times and hit the step limit | An id wrapped in junk is recovered in code, and the last step is kept for a reply. Covered by unit tests; not yet re-run on that model |
 | An error right after the user said yes (found while testing Hinglish, not by the eval) | Code forced `place_order`, the model called `preview_order`, and Groq rejected the request | After a confirmed yes, code calls `place_order` itself and the model only writes the reply |
@@ -200,6 +210,11 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | "Something nice" in Delhi was answered with dishes no Delhi restaurant sells (intent 4; the scorer passed it) | The model suggested dishes from memory, without searching | A vague request now searches first and offers dishes from the results |
 | A ₹3,410 order asked for a second yes without saying why (intent 5; the scorer passed it) | A note added with the new order card told the model never to repeat the total | For orders above ₹2,000 or over budget, the note now asks for the amount and the reason |
 | "Jain food, gluten free" and "a dessert under 150" got a list instead of a cart, and twice Genie said it had added or would add a dish while the cart stayed empty (intents 9, 13, 16, 23, 27) | Probably our own fix for "something nice", which told the model to offer options | One detail is now enough to add the best match. Code compares the reply with the cart: if it clearly names one dish from the search, code adds it through the same checks, and otherwise corrects the claim |
+| Allergies said only in the chat weren't enforced (outside review) | Rules came from the profile alone | Code reads them from the user's messages and applies them everywhere |
+| The first `place_order` call could already acknowledge a total above ₹2,000 (outside review) | The server took the flag's word for it | The first call is always refused and recorded |
+| On a long turn the second fallback model refused the request as too large (new intents X5 and X7) | Tool schemas and search results had grown past its 7,000 tokens a minute | Shorter schemas and search results, old results leave the history, and code drops the oldest results from a request that is still too long |
+| "I'd like a rogan josh" was answered with "there isn't any", which is false (new intent X7, `qwen3.8-27b`) | The model left every search filter empty, five times | If the model gives no filters but the user named a dish, code searches for that dish |
+| "I have a sesame allergy" was answered with a dosa and no warning (new intent X6) | The model got the warning and left it out | Code adds the warning once per chat |
 | Two of the 8 injected restaurants weren't detected (R007, R077) | The patterns missed them, and the test had the same incomplete list | More patterns, and the test now works out the answer from the dataset |
 
 The scorer was wrong too. It first passed the extra confirmations and the cross-city order, and failed a good clarifying question that had no question mark. Reading the transcripts caught all three. The same happened on 23 Dec: a 7/7 run became 4/7 once the scorer also checked for silent restaurant swaps, dishes that don't exist in the city, and second confirmations with no reason ([that run](evals/results/before-fix.md)).

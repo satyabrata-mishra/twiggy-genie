@@ -6,6 +6,7 @@ export const OFFLINE = "Couldn't connect. Check your internet, then try again.";
 export function chatError(e: Error): string {
   if (e.name === "TypeError" && /fetch|network|load failed/i.test(e.message)) return OFFLINE;
   if (/"code":\s*"UNAUTHORIZED"/.test(e.message)) return LOGGED_OUT; // the chat gives the whole response as the message
+  if (/"code":\s*"RATE_LIMITED"/.test(e.message)) return "That's a lot of messages at once. Wait a few minutes, then try again.";
   return /^Genie /.test(e.message) ? e.message : "Genie couldn't finish that reply. Check your cart, then try again.";
 }
 

@@ -1,8 +1,8 @@
 import { generateText, type ModelMessage } from "ai";
-import { usualFor, viewCart, type Actor } from "@/lib/commerce";
-import { genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, GENIE_MODEL } from "./agent";
+import { usualFor, viewCart, withStatedRules, type Actor } from "@/lib/commerce";
+import { genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, trimHistory, GENIE_MODEL } from "./agent";
 import { userTexts, type GateEvent } from "./gate";
-import { settleClaim } from "./claims";
+import { settleReply } from "./claims";
 import { compactForModel } from "./compact";
 import type { DishOption } from "./dishes";
 import { replyLanguage } from "./language";
@@ -34,15 +34,17 @@ export function newConversation(actor: Actor): Conversation {
 export async function runTurn(conv: Conversation, userText: string, modelId = GENIE_MODEL, fetchImpl?: typeof fetch): Promise<TurnResult> {
   conv.history.push({ role: "user", content: userText });
   conv.events.push({ kind: "user", text: userText });
-  const genie = await connectGenieTools(conv.actor, conv.events, conv.found);
+  const actor = withStatedRules(conv.actor, userTexts(conv.events));
+  const genie = await connectGenieTools(actor, conv.events, conv.found);
+  const before = conv.history.flatMap((m) => (m.role === "assistant" ? [typeof m.content === "string" ? m.content : m.content.map((p) => (p.type === "text" ? p.text : "")).join("\n")] : [])).join("\n");
   const t0 = Date.now();
-  const cart = await viewCart(conv.actor);
+  const cart = await viewCart(actor);
   const language = replyLanguage(userTexts(conv.events));
   try {
     const res = await generateText({
       model: genieModel(modelId, fetchImpl),
-      instructions: genieInstructions(conv.actor.profile, cart, { usual: await usualFor(conv.actor), language }),
-      messages: conv.history,
+      instructions: genieInstructions(actor, cart, { usual: await usualFor(actor), language }),
+      messages: trimHistory(conv.history),
       tools: genie.tools,
       stopWhen: genieStopWhen,
       prepareStep: prepareGenieStep(conv.events, cart.items.length, conv.found.length > 0),
@@ -50,10 +52,10 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
     });
     conv.history.push(...res.response.messages);
     const text = withoutThinking(res.text);
-    const settled = await settleClaim(text, { actor: conv.actor, genie, cartItems: cart.items.length, language });
-    const note = settled && "note" in settled ? settled.note : null;
+    const settled = await settleReply(text, { actor, genie, cartItems: cart.items.length, language, before });
+    const note = settled?.note;
     if (note) conv.history.push({ role: "assistant", content: note });
-    if (settled && "call" in settled) {
+    if (settled?.call) {
       const { toolCallId, input, output } = settled.call;
       const toolName = "add_to_cart";
       conv.history.push(

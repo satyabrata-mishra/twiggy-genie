@@ -1,12 +1,13 @@
 import { z } from "zod";
-import { normalizeAllergens, normalizeDiet, normalizeCity, CITY_CENTRES } from "@/lib/kernel";
+import { profileAllergens, normalizeDiet, normalizeCity, CITY_CENTRES } from "@/lib/kernel";
 
 export const SUPPORTED_CITIES = Object.keys(CITY_CENTRES);
 
 /**
  * Profile input shared by sign-up, profile edit and POST /api/eval/token.
  * Lenient on spelling ("Vegetarian", "Bangalore", "peanuts"), strict on meaning:
- * unknown diets or cities are rejected rather than silently defaulted.
+ * unknown diets or cities are rejected rather than silently defaulted. An allergy our menu
+ * data has no tag for is kept and reported as unchecked, never dropped.
  */
 export const profileInputSchema = z.object({
   diet: z
@@ -23,7 +24,7 @@ export const profileInputSchema = z.object({
     .array(z.string())
     .optional()
     .default([])
-    .transform((a) => normalizeAllergens(a)),
+    .transform((a) => profileAllergens(a)),
   city: z.string().transform((v, ctx) => {
     const c = normalizeCity(v);
     if (!c) {

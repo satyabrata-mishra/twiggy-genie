@@ -6,10 +6,11 @@ import {
   type UIMessage,
 } from "ai";
 import { currentUser } from "@/lib/auth/session";
-import { usualFor, viewCart } from "@/lib/commerce";
-import { errorJson } from "@/lib/http";
-import { fallbackFetch, genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep } from "@/lib/genie/agent";
-import { appendSettled, settleClaim } from "@/lib/genie/claims";
+import { usualFor, viewCart, withStatedRules } from "@/lib/commerce";
+import { errorJson, handleError } from "@/lib/http";
+import { limit } from "@/lib/rate-limit";
+import { fallbackFetch, genieModel, genieProviderOptions, genieStopWhen, prepareGenieStep, trimHistory } from "@/lib/genie/agent";
+import { appendSettled, settleReply } from "@/lib/genie/claims";
 import { dishesShown } from "@/lib/genie/dishes";
 import { gateEventsFromUIMessages, userTexts } from "@/lib/genie/gate";
 import { replyLanguage } from "@/lib/genie/language";
@@ -27,6 +28,12 @@ export async function POST(req: Request) {
   const me = await currentUser();
   if (!me) return errorJson("UNAUTHORIZED", "Sign in to chat with Genie.", 401);
 
+  try {
+    await limit("chatUser", me.user.id);
+  } catch (e) {
+    return handleError(e);
+  }
+
   let messages: UIMessage[];
   try {
     ({ messages } = (await req.json()) as { messages: UIMessage[] });
@@ -34,22 +41,26 @@ export async function POST(req: Request) {
   } catch {
     return errorJson("INVALID_INPUT", "Expected { messages: UIMessage[] }.", 400);
   }
+  // From the whole chat: an allergy mentioned long ago still counts.
+  const said = userTexts(gateEventsFromUIMessages(messages));
   messages = messages.slice(-MAX_HISTORY);
   while (messages.length > 1 && messages[0].role !== "user") messages = messages.slice(1);
 
   // A leaked tag in the history would teach the next model to write one too.
   messages = messages.map((m) => (m.role === "assistant" ? { ...m, parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: withoutThinking(p.text) } : p)) } : m));
 
-  const actor = { userId: me.user.id, profile: me.profile };
+  const actor = withStatedRules({ userId: me.user.id, profile: me.profile }, said);
   const events = gateEventsFromUIMessages(messages);
   const genie = await connectGenieTools(actor, events, dishesShown(messages));
 
+  const before = messages.flatMap((m) => (m.role === "assistant" ? m.parts : [])).map((p) => (p.type === "text" ? p.text : "")).join("\n");
   const cart = await viewCart(actor);
   const language = replyLanguage(userTexts(events));
   const result = streamText({
     model: genieModel(undefined, fallbackFetch),
-    instructions: genieInstructions(me.profile, cart, { usual: await usualFor(actor), language }),
-    messages: await convertToModelMessages(messages, { tools: genie.tools, ignoreIncompleteToolCalls: true }),
+    instructions: genieInstructions(actor, cart, { usual: await usualFor(actor), language }),
+    messages: trimHistory(await convertToModelMessages(messages, { tools: genie.tools, ignoreIncompleteToolCalls: true })),
+    maxRetries: 1, // fallbackFetch already waits out short rate limits
     tools: genie.tools,
     stopWhen: genieStopWhen,
     prepareStep: prepareGenieStep(events, cart.items.length, genie.found.earlier.length > 0),
@@ -73,7 +84,7 @@ export async function POST(req: Request) {
     }).pipeThrough(
       appendSettled(async (reply) => {
         try {
-          return req.signal.aborted ? null : await settleClaim(withoutThinking(reply), { actor, genie, cartItems: cart.items.length, language });
+          return req.signal.aborted ? null : await settleReply(withoutThinking(reply), { actor, genie, cartItems: cart.items.length, language, before });
         } finally {
           void genie.close(); // only now: settling may still need the tools
         }

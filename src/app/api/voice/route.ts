@@ -1,5 +1,6 @@
 import { currentUser } from "@/lib/auth/session";
-import { errorJson, json } from "@/lib/http";
+import { errorJson, handleError, json } from "@/lib/http";
+import { limit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +12,13 @@ const HINT = "Food order in English or Hinglish: paneer biryani, masala dosa, ku
 
 /** Speech to text only. The text goes back to the user's message box or chat; nothing is ordered here. */
 export async function POST(req: Request) {
-  if (!(await currentUser())) return errorJson("UNAUTHORIZED", "Sign in first.", 401);
+  const me = await currentUser();
+  if (!me) return errorJson("UNAUTHORIZED", "Sign in first.", 401);
+  try {
+    await limit("voiceUser", me.user.id);
+  } catch (e) {
+    return handleError(e);
+  }
   const audio = await req
     .formData()
     .then((f) => f.get("audio"))

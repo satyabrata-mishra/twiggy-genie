@@ -1,6 +1,7 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { createGroq } from "@ai-sdk/groq";
 import type { LanguageModelV4, LanguageModelV4FinishReason, LanguageModelV4StreamPart, LanguageModelV4ToolCall, LanguageModelV4Usage } from "@ai-sdk/provider";
-import { isStepCount } from "ai";
+import { isStepCount, pruneMessages, type ModelMessage } from "ai";
 import { decidePlaceOrder, userTexts, type GateEvent } from "./gate";
 import { NOT_ORDERED, NOT_YET, ORDER_PLACED, replyLanguage, wantsAnything, type Language } from "./language";
 
@@ -78,16 +79,39 @@ function parseEvent(line: string): StreamEvent | null {
   }
 }
 
+/** The smallest per-minute limit among our models is 7,000 tokens, and a bigger request is refused outright. */
+const MAX_REQUEST_CHARS = 20_000; // about 6,000 tokens
+const DROPPED = '{"note":"Older result removed to save space. Search again if you need it."}';
+
+/** One turn can search several times. When the request gets too long, the oldest tool results go first, never the latest. */
+export function fitRequest(base: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    if (typeof init?.body !== "string" || init.body.length <= MAX_REQUEST_CHARS) return base(input, init);
+    const body = JSON.parse(init.body) as { messages?: { role: string; content?: unknown }[] };
+    const results = (body.messages ?? []).filter((m) => m.role === "tool" && typeof m.content === "string");
+    let size = init.body.length;
+    for (const m of results.slice(0, -1)) {
+      if (size <= MAX_REQUEST_CHARS) break;
+      const was = JSON.stringify(m.content).length;
+      if (was < 1000) continue; // carts and errors are short, and still matter
+      m.content = DROPPED;
+      size -= was - DROPPED.length;
+    }
+    return base(input, { ...init, body: JSON.stringify(body) });
+  };
+}
+
 export function genieModel(modelId = GENIE_MODEL, fetchImpl?: typeof fetch) {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) throw new Error("GROQ_API_KEY is not set");
-  return createGroq({ apiKey, fetch: retryBadToolCall(fetchImpl ?? fetch) })(modelId);
+  return createGroq({ apiKey, fetch: retryBadToolCall(fitRequest(fetchImpl ?? fetch)) })(modelId);
 }
 
 /**
  * Free-tier limits are per model. When a model answers 429 (or 413: request too big for
  * its per-minute limit), send the same request to the next one instead of making the user
- * wait. Safety doesn't depend on the model: the kernel, the confirmation id and the order
+ * wait. If all of them are busy but one is free again within a few seconds, wait for that one:
+ * a per-minute limit is usually over sooner than a person can retry. Safety doesn't depend on the model: the kernel, the confirmation id and the order
  * gate are all code.
  */
 export const GENIE_FALLBACK_MODELS = (process.env.GENIE_FALLBACK_MODELS ?? "openai/gpt-oss-20b,qwen/qwen3.8-27b").split(",").map((m) => m.trim()).filter(Boolean);
@@ -95,14 +119,37 @@ export const fallbackFetch: typeof fetch = async (input, init) => {
   let res = await fetch(input, init);
   if (typeof init?.body !== "string") return res;
   const body = JSON.parse(init.body);
+  const ask = (model: string) => fetch(input, { ...init, body: JSON.stringify({ ...body, model }) });
+  let soonest = freeAgain(res, body.model);
   for (const model of GENIE_FALLBACK_MODELS) {
-    if (res.status !== 429 && res.status !== 413) break;
+    if (res.status !== 429 && res.status !== 413) return res;
     if (model === body.model) continue;
     console.warn(`[genie] rate limited, trying ${model}`);
-    res = await fetch(input, { ...init, body: JSON.stringify({ ...body, model }) });
+    res = await ask(model);
+    const next = freeAgain(res, model);
+    if (next.ms < soonest.ms) soonest = next;
   }
-  return res;
+  if (res.status !== 429 && res.status !== 413) return res;
+  if (soonest.ms > MAX_LIMIT_WAIT_MS) return res;
+  console.warn(`[genie] every model is busy, waiting ${soonest.ms} ms for ${soonest.model}`);
+  await sleep(soonest.ms, undefined, { signal: init.signal ?? undefined });
+  return ask(soonest.model);
 };
+
+const MAX_LIMIT_WAIT_MS = 20_000;
+/** When Groq says this model takes requests again. Infinity if it doesn't say: too big a request never fits. */
+function freeAgain(res: Response, model: string) {
+  const seconds = Number(res.headers.get("retry-after") ?? NaN);
+  return { model, ms: res.status === 429 && seconds >= 0 ? seconds * 1000 + 250 : Infinity };
+}
+
+/**
+ * Old search results are the biggest part of a long chat, and the reply that followed already
+ * names what was offered. Without them a chat doesn't grow into the per-minute token limit.
+ * The last few messages keep theirs, so "the second one" still has its id.
+ */
+export const trimHistory = (messages: ModelMessage[]) =>
+  pruneMessages({ messages, reasoning: "all", toolCalls: [{ type: "before-last-6-messages", tools: ["search_restaurants", "get_menu"] }], emptyMessages: "remove" });
 
 /** A stand-in "model" whose answer code has already decided. Nothing is sent to Groq. */
 function codeStep(answer: LanguageModelV4ToolCall | { type: "text"; text: string }): LanguageModelV4 {

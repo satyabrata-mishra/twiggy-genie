@@ -112,10 +112,23 @@ describe("/mcp", () => {
     const p = await call(c, "preview_order");
     expect(p.structuredContent).toMatchObject({ high_value: true, over_budget: false });
     const id = p.structuredContent!.confirmation_id;
+    // Even with the flag: the first call can't acknowledge something the user wasn't asked.
+    expect(errCode(await call(c, "place_order", { confirmation_id: id, acknowledge_high_value: true }))).toBe("HIGH_VALUE_ACK_REQUIRED");
     expect(errCode(await call(c, "place_order", { confirmation_id: id }))).toBe("HIGH_VALUE_ACK_REQUIRED");
     const ok = await call(c, "place_order", { confirmation_id: id, acknowledge_high_value: true });
     expect(ok.structuredContent).toMatchObject({ status: "PLACED", total: 2401 });
     await c.close();
+  });
+
+  it("applies avoid_allergens on top of the profile, and refuses other cities", async () => {
+    const c = await connect(await token({ diet: "nonveg", allergens: ["peanut"], city: "Bengaluru", budget: 1000 }));
+    const soy = await call(c, "search_restaurants", { cuisine: "Chinese", avoid_allergens: ["soya"] });
+    expect(soy.structuredContent).toMatchObject({ total_matches: 0 });
+    expect(errCode(await call(c, "add_to_cart", { dish_id: "D0010", avoid_allergens: ["soy"] }))).toBe("ALLERGEN_CONFLICT"); // still peanut
+    const elsewhere = await connect(await token({ diet: "nonveg", allergens: [], city: "Delhi", budget: 1000 }));
+    expect(errCode(await call(elsewhere, "add_to_cart", { dish_id: "D0001" }))).toBe("OUT_OF_AREA");
+    await c.close();
+    await elsewhere.close();
   });
 
   it("isolates users: one user's token can't see or use another's cart, preview or order", async () => {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { addToCart, viewCart } from "@/lib/commerce";
+import { addToCart, avoiding, viewCart } from "@/lib/commerce";
 import { withActor } from "@/lib/http";
 import { addToCartInput, noNulls } from "@/lib/mcp/schemas";
 
@@ -11,5 +11,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  return withActor(req, async (actor) => addToCart(actor, noNulls(z.object(addToCartInput).parse(await req.json()))));
+  return withActor(req, async (actor) => {
+    const { avoid_allergens, ...input } = z.object(addToCartInput).parse(await req.json());
+    return addToCart(avoiding(actor, avoid_allergens ?? []), noNulls(input));
+  });
 }

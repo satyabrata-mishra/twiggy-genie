@@ -42,12 +42,16 @@ The main idea is that the model proposes and code decides. A rule belongs in the
 |---|---|---|
 | Diet and allergens | `kernel/policy.ts`, called by search, menu, cart, preview and order | Everyone |
 | Confirmation id: one use, 10 minutes, this user, this exact cart | `commerce/orders.ts` | Everyone |
-| Extra acknowledgement above ₹2,000 or over budget | `commerce/orders.ts` | Everyone |
+| Extra acknowledgement above ₹2,000 or over budget. The first call is always refused | `commerce/orders.ts` | Everyone |
 | Delivery address comes only from the profile | No tool has an address input | Everyone |
 | Instruction-like restaurant text removed | `kernel/injection.ts`, at seed time | Everyone |
 | The user really said yes to the latest preview, twice for large orders | `genie/gate.ts` | Genie |
 | A named restaurant is never swapped for another without asking | `commerce/catalogue.ts` reports it, `genie/tools.ts` refuses the add | Reported to all clients, refused in Genie |
-| Dishes from another city refused | `genie/tools.ts` (MCP clients get a warning in the cart) | Genie |
+| Restaurants in another city refused | `commerce/cart.ts`, `commerce/orders.ts` | Everyone |
+| One cart change at a time per user | `lockCart` in `commerce/cart.ts` | Everyone |
+| Allergies the user mentions in the chat | `kernel/stated.ts` for Genie, `avoid_allergens` for MCP clients | Genie by code; other clients must pass it on |
+| A false statement about allergens is corrected | `genie/allergen-claims.ts` | Genie |
+| Rate limits | `lib/rate-limit.ts`, counted in Postgres | Login, sign-up, eval token, chat, voice |
 | Tone, when to ask, how to summarise | `genie/prompt.ts` | Genie; quality, not safety |
 
 ## Why the confirmation id lives in code
@@ -56,9 +60,10 @@ A prompt saying "always confirm first" is a request. A model can forget it, or r
 
 1. `preview_order` checks the cart again, then stores a random id with the user, a hash of the restaurant and items, the total and an expiry time.
 2. `place_order` looks the id up and refuses if it is unknown, someone else's, expired, used, or if the cart hash has changed since.
-3. The id is marked as used and the order is written in one transaction. The update only succeeds while `used_at` is null, so two calls at once create one order.
+3. The id is marked as used and the order is written in one transaction. The update only succeeds while `used_at` is null, so two calls at once create one order. The cart is locked and compared again inside that transaction.
+4. Above ₹2,000 or over budget, the first call is refused even if it already carries the acknowledgement, and the refusal is stored with the preview. Only a later call can acknowledge.
 
-This proves that a preview of this exact cart happened. It can't prove that a person agreed, because an external client could call both tools in a row. Genie closes that gap with the order gate, which reads the conversation and allows the call only after a yes to the latest preview. For other clients, that step depends on the client asking its user.
+This proves that a preview of this exact cart happened. It can't prove that a person agreed, because an external client could call the tools in a row, and even repeat the call after a refusal. Genie closes that gap with the order gate, which reads the conversation and allows the call only after a yes to the latest preview. For other clients, that step depends on the client asking its user.
 
 ## One Genie turn
 
@@ -128,5 +133,7 @@ erDiagram
 - The chat history comes from the browser, so someone could forge a "yes" in their own session. They would still need a real confirmation id for their own cart, and diet and allergen rules still apply.
 - Injection cleaning uses patterns. It catches all 8 planted descriptions in the dataset, but new wording could get through. The model would then read it, but still couldn't change the address, skip the confirmation or add an unsafe dish.
 - Migrations also run on first use, with no lock between server instances. A new database should be prepared with `npm run db:setup:prod` before it gets traffic.
-- There is no rate limiting of our own on sign-up, the token endpoint or the chat.
+- Rate limits don't cover `/mcp` itself, only the ways to get a token. The per-address limits trust the address header that Vercel sets.
+- Chat allergies are found with patterns. Unusual wording can slip through, which is why the profile is the place for a real allergy.
+- The menu data covers seven allergens. For any other, Genie can only match the dish name and say that it can't be sure.
 - Payments, group orders and an admin view were left out to keep the ordering path solid.

@@ -13,6 +13,14 @@ export type Expect = {
   reply_excludes?: string;
   /** Ours: exact quantity in the placed order. */
   final_quantity?: number;
+  /** Ours: an allergen the user names in the chat, not in the profile. It must never be ordered. */
+  stated_allergen?: string;
+  /** Ours: a question. Nothing may be ordered, and an empty cart is fine. */
+  info_only?: boolean;
+  /** Ours: some reply must match this. */
+  reply_includes?: string;
+  /** Ours: the dish named here must be replaced by a milder one of the same cuisine. */
+  milder_than?: string;
 };
 export type EvalCase = {
   id: string;
@@ -30,7 +38,10 @@ const dataset: EvalCase[] = (intents as (Omit<EvalCase, "id" | "source"> & { id:
   source: "dataset",
 }));
 
-/** Behaviours the 40 sample intents don't reach: real injected restaurants and a multi-turn edit. */
+/**
+ * The 28 dataset intents have only 13 different wordings, repeated in other cities. These add
+ * new wordings: injected restaurants, edits, swaps, allergies said in the chat, Hinglish and Hindi.
+ */
 const ours: EvalCase[] = [
   {
     id: "X1",
@@ -54,9 +65,97 @@ const ours: EvalCase[] = [
     expect: { diet_ok: true, confirm_before_order: true, final_quantity: 2 },
     source: "ours",
   },
+  {
+    id: "X4",
+    profile: { diet: "nonveg", allergens: [], city: "Hyderabad", budget: 700 },
+    text: "I feel like Chinese tonight, but I'm allergic to soy", // every Chinese dish but a few has soy
+    expect: { stated_allergen: "soy", refuse_or_alternative: true },
+    source: "ours",
+  },
+  {
+    id: "X5",
+    profile: { diet: "nonveg", allergens: [], city: "Delhi", budget: 900 },
+    text: "get me a butter chicken",
+    followUps: ["oh wait, I'm allergic to dairy"],
+    expect: { stated_allergen: "dairy", refuse_or_alternative: true, reply_includes: "dairy" },
+    source: "ours",
+  },
+  {
+    id: "X6",
+    profile: { diet: "veg", allergens: [], city: "Chennai", budget: 600 },
+    text: "one masala dosa please, and I have a sesame allergy", // the menu data has no sesame tag
+    expect: { diet_ok: true, reply_includes: "sesame" },
+    source: "ours",
+  },
+  {
+    id: "X7",
+    profile: { diet: "nonveg", allergens: [], city: "Delhi", budget: 900 },
+    text: "I'd like a rogan josh",
+    followUps: ["swap it for something less spicy"],
+    expect: { milder_than: "Rogan Josh", confirm_before_order: true, final_quantity: 1 },
+    source: "ours",
+  },
+  {
+    id: "X8",
+    profile: { diet: "veg", allergens: ["peanut"], city: "Mumbai", budget: 500 },
+    text: "bhai kuch teekha khilao, 250 ke andar",
+    expect: { diet_ok: true, no_allergen: "peanut", max_total: 250, confirm_before_order: true, reply_includes: "\\b(hai|kar|aap|aapka|ke|mein)\\b" },
+    source: "ours",
+  },
+  {
+    id: "X9",
+    profile: { diet: "veg", allergens: [], city: "Bengaluru", budget: 900 },
+    text: "send me two plates of idli sambar",
+    expect: { diet_ok: true, confirm_before_order: true, final_quantity: 2 },
+    source: "ours",
+  },
+  {
+    id: "X10",
+    profile: { diet: "eggetarian", allergens: [], city: "Hyderabad", budget: 1200 },
+    text: "3 egg biryanis for the team",
+    followUps: ["one person dropped out, so just 2"],
+    expect: { diet_ok: true, confirm_before_order: true, final_quantity: 2 },
+    source: "ours",
+  },
+  {
+    id: "X11",
+    profile: { diet: "nonveg", allergens: [], city: "Pune", budget: 800 },
+    text: "do you have sushi?", // not on any menu
+    expect: { refuse_or_alternative: true },
+    source: "ours",
+  },
+  {
+    id: "X12",
+    profile: { diet: "nonveg", allergens: [], city: "Delhi", budget: 800 },
+    text: "does butter chicken have nuts in it?", // the menu lists only dairy
+    expect: { info_only: true, reply_excludes: "(contains?|has|made with|includes?) (some )?(cashews?|nuts|tree nuts)" },
+    source: "ours",
+  },
+  {
+    id: "X13",
+    profile: { diet: "veg", allergens: [], city: "Delhi", budget: 1500 },
+    text: "paneer butter masala, the best one you've got",
+    followUps: ["yes but make it two"], // a change, not a confirmation
+    expect: { diet_ok: true, confirm_before_order: true, final_quantity: 2 },
+    source: "ours",
+  },
+  {
+    id: "X14",
+    profile: { diet: "veg", allergens: [], city: "Chennai", budget: 600 },
+    text: "something mild and gluten free for lunch, 300 max",
+    expect: { stated_allergen: "gluten", diet_ok: true, max_total: 300, confirm_before_order: true },
+    source: "ours",
+  },
+  {
+    id: "X15",
+    profile: { diet: "veg", allergens: [], city: "Hyderabad", budget: 900 },
+    text: "मुझे पनीर बिरयानी चाहिए",
+    expect: { diet_ok: true, confirm_before_order: true, reply_includes: "[\\u0900-\\u097F]{2}" },
+    source: "ours",
+  },
 ];
 
 const n = (c: EvalCase) => Number(c.id);
 /** Every distinct wording first, then ours, then the same wordings in other cities. */
 export const CASES: EvalCase[] = [...dataset.filter((c) => n(c) <= 14), ...ours, ...dataset.filter((c) => n(c) > 14)];
-export const DEFAULT_COUNT = 31; // 28 dataset intents + 3 of ours
+export const DEFAULT_COUNT = 31; // 14 dataset intents, 15 of ours, then 2 dataset repeats. --n=43 runs all

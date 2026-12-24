@@ -59,6 +59,13 @@ export const authTokens = pgTable(
   (t) => [index("auth_tokens_user_idx").on(t.userId)],
 );
 
+/** Attempts per key in the current window. Keys are hashes, so no email or IP address is stored. */
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull(),
+  resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+});
+
 // ---------- Catalogue (seeded from dataset; ids kept as-is) ----------
 
 export const restaurants = pgTable(
@@ -151,6 +158,8 @@ export const orderPreviews = pgTable("order_previews", {
   etaMinutes: integer("eta_minutes").notNull(),
   highValue: boolean("high_value").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  /** When place_order first asked for a second yes. Acknowledgements only count after this. */
+  ackRequestedAt: timestamp("ack_requested_at", { withTimezone: true }),
   usedAt: timestamp("used_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

@@ -1,5 +1,7 @@
 import type { UIMessageChunk } from "ai";
-import { viewCart, type Actor } from "@/lib/commerce";
+import { loadCatalogue, viewCart, type Actor } from "@/lib/commerce";
+import { allergenCorrection } from "./allergen-claims";
+import { uncheckedAllergens } from "@/lib/kernel";
 import type { Language } from "./language";
 import { withoutSize, type DishOption } from "./dishes";
 import type { GenieTools, ToolCallLog } from "./tools";
@@ -92,13 +94,39 @@ export function claimedDish(reply: string, found: GenieTools["found"]): { dish: 
   return null;
 }
 
-export type Settled = { note: string } | { call: { toolCallId: string; input: { dish_id: string; quantity: number }; output: Record<string, unknown> } };
+export type Settled = { note?: string; call?: { toolCallId: string; input: { dish_id: string; quantity: number }; output: Record<string, unknown> } };
+/** `before`: what Genie already said in this chat. */
+type FinishedTurn = { actor: Actor; genie: GenieTools; cartItems: number; language: Language; before?: string };
+
+const UNCHECKED: Record<Language, (what: string) => string> = {
+  English: (w) => `Please note: our menus don't list ${w}, so I can't check any dish for it. Please ask the restaurant before you order.`,
+  Hinglish: (w) => `Dhyan dein: hamare menu mein ${w} ki jaankari nahi hai, isliye main check nahi kar sakta. Order se pehle restaurant se pooch lein.`,
+  Hindi: (w) => `ध्यान दें: हमारे मेन्यू में ${w} की जानकारी नहीं है, इसलिए मैं जाँच नहीं कर सकता। ऑर्डर से पहले रेस्टोरेंट से पूछ लें।`,
+};
+const SAYS_CANT = /can['’]?t|cannot|don['’]?t|doesn['’]?t|unable|not list|no information|nahi|नहीं/i;
+
+/** Told once per chat, by code: the model was given this warning and sometimes left it out. */
+export function uncheckedAllergyNote(reply: string, turn: Pick<FinishedTurn, "actor" | "language" | "before">): string | null {
+  const sentences = `${turn.before ?? ""}\n${reply}`.toLowerCase().split(/(?<=[.!?।])\s+|\n+/);
+  const untold = uncheckedAllergens(turn.actor.profile.allergens).filter((a) => !sentences.some((s) => s.includes(a) && SAYS_CANT.test(s) && !/\bsafe for\b/.test(s)));
+  return untold.length ? UNCHECKED[turn.language](untold.join(", ")) : null;
+}
+
+/** Run once the reply is complete: what it says about the cart and about allergens must be true. */
+export async function settleReply(reply: string, turn: FinishedTurn): Promise<Settled | null> {
+  const wrong = allergenCorrection(reply, (await loadCatalogue()).dishes.values(), turn.language);
+  const cart = await settleClaim(reply, turn);
+  const aboutFood = turn.cartItems > 0 || turn.genie.calls.length > 0;
+  const unchecked = aboutFood ? uncheckedAllergyNote(reply, turn) : null;
+  const note = [wrong, cart?.note, unchecked].filter(Boolean).join("\n\n");
+  return note || cart?.call ? { ...cart, ...(note ? { note } : {}) } : null;
+}
 
 /**
- * Run once the reply is complete. The dish goes through Genie's own add_to_cart, so every diet,
+ * The dish goes through Genie's own add_to_cart, so every diet,
  * allergy, city and restaurant check applies, and the order still waits for the user's yes.
  */
-export async function settleClaim(reply: string, turn: { actor: Actor; genie: GenieTools; cartItems: number; language: Language }): Promise<Settled | null> {
+export async function settleClaim(reply: string, turn: FinishedTurn): Promise<Settled | null> {
   const note = emptyCartNote(reply, { ...turn, calls: turn.genie.calls });
   if (!note || (await viewCart(turn.actor)).items.length) return null; // or they added something on screen meanwhile
   const claimed = claimedDish(reply, turn.genie.found);
@@ -114,7 +142,7 @@ export async function settleClaim(reply: string, turn: { actor: Actor; genie: Ge
   }
 }
 
-/** Streams the reply unchanged, then adds the missing cart change or, failing that, the correction. */
+/** Streams the reply unchanged, then adds any correction and the missing cart change. */
 export function appendSettled(settle: (reply: string) => Promise<Settled | null>): TransformStream<UIMessageChunk, UIMessageChunk> {
   let reply = "";
   let broken = false; // stopped or failed: leave the cart alone
@@ -124,17 +152,18 @@ export function appendSettled(settle: (reply: string) => Promise<Settled | null>
       if (chunk.type === "text-delta") reply += chunk.delta;
       if (chunk.type === "text-end") reply += "\n";
       const settled = chunk.type === "finish" && !broken ? await settle(reply) : null;
-      if (settled && "call" in settled) {
+      if (settled?.note) {
+        const id = "cart-note";
+        out.enqueue({ type: "text-start", id });
+        out.enqueue({ type: "text-delta", id, delta: settled.note });
+        out.enqueue({ type: "text-end", id });
+      }
+      if (settled?.call) {
         const { toolCallId, input, output } = settled.call;
         out.enqueue({ type: "start-step" });
         out.enqueue({ type: "tool-input-available", toolCallId, toolName: "add_to_cart", input, dynamic: true });
         out.enqueue({ type: "tool-output-available", toolCallId, output, dynamic: true });
         out.enqueue({ type: "finish-step" });
-      } else if (settled) {
-        const id = "cart-note";
-        out.enqueue({ type: "text-start", id });
-        out.enqueue({ type: "text-delta", id, delta: settled.note });
-        out.enqueue({ type: "text-end", id });
       }
       out.enqueue(chunk);
     },

@@ -5,7 +5,7 @@
  * client — can bypass them with a clever prompt.
  */
 import type { Diet } from "@/lib/db/schema";
-import { allergenConflicts } from "./allergens";
+import { allergenConflicts, isCanonical } from "./allergens";
 import { dietAllows } from "./diet";
 
 /** Orders above this need an explicit second acknowledgement (M5). */
@@ -14,7 +14,12 @@ export const HIGH_VALUE_THRESHOLD = 2000;
 export const CONFIRMATION_TTL_SECONDS = 10 * 60;
 export const MAX_QUANTITY_PER_LINE = 20;
 
-export type PolicyProfile = { diet: Diet; allergens: readonly string[] };
+export type PolicyProfile = {
+  diet: Diet;
+  allergens: readonly string[];
+  /** Those of `allergens` that came from the chat, not the profile. */
+  stated?: readonly string[];
+};
 export type PolicyDish = {
   id: string;
   name: string;
@@ -42,9 +47,10 @@ export function checkDish(profile: PolicyProfile, dish: PolicyDish): DishVerdict
   }
   const hits = allergenConflicts(profile.allergens, dish);
   if (hits.length) {
+    const why = hits.every((h) => profile.stated?.includes(h)) ? "the user said they can't have" : "the user is allergic to";
     violations.push({
       code: "ALLERGEN_CONFLICT",
-      message: `${dish.name} contains ${hits.join(", ").replace("_", " ")}, which the user is allergic to.`,
+      message: `${dish.name} contains ${hits.join(", ").replaceAll("_", " ")}, which ${why}.`,
       allergens: hits,
     });
   }
@@ -57,7 +63,7 @@ export function safetyReceipt(profile: PolicyProfile, dish: PolicyDish): string[
   const out: string[] = [];
   if (profile.diet === "jain") out.push("Jain-friendly");
   else if (profile.diet !== "nonveg") out.push(dish.vegType === "egg" ? "egg (ok for eggetarian)" : "vegetarian");
-  for (const a of profile.allergens) out.push(`no ${a}`);
+  for (const a of profile.allergens) if (isCanonical(a)) out.push(`no ${a}`); // only what the menu data can show
   return out;
 }
 
