@@ -16,6 +16,7 @@ import { gateEventsFromUIMessages, userTexts } from "@/lib/genie/gate";
 import { replyLanguage } from "@/lib/genie/language";
 import { genieInstructions } from "@/lib/genie/prompt";
 import { withoutThinking } from "@/lib/genie/thinking";
+import { planSwap } from "@/lib/genie/swap";
 import { connectGenieTools } from "@/lib/genie/tools";
 
 export const runtime = "nodejs";
@@ -51,14 +52,15 @@ export async function POST(req: Request) {
 
   const actor = withStatedRules({ userId: me.user.id, profile: me.profile }, said);
   const events = gateEventsFromUIMessages(messages);
-  const genie = await connectGenieTools(actor, events, dishesShown(messages));
+  const cart = await viewCart(actor);
+  const swap = await planSwap(actor, cart, said.at(-1) ?? "");
+  const genie = await connectGenieTools(actor, events, dishesShown(messages), swap);
 
   const before = messages.flatMap((m) => (m.role === "assistant" ? m.parts : [])).map((p) => (p.type === "text" ? p.text : "")).join("\n");
-  const cart = await viewCart(actor);
   const language = replyLanguage(userTexts(events));
   const result = streamText({
     model: genieModel(undefined, fallbackFetch),
-    instructions: genieInstructions(actor, cart, { usual: await usualFor(actor), language }),
+    instructions: genieInstructions(actor, cart, { usual: await usualFor(actor), swap, language }),
     messages: trimHistory(await convertToModelMessages(messages, { tools: genie.tools, ignoreIncompleteToolCalls: true })),
     maxRetries: 1, // fallbackFetch already waits out short rate limits
     tools: genie.tools,

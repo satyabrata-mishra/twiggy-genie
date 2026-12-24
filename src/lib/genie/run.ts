@@ -8,6 +8,7 @@ import type { DishOption } from "./dishes";
 import { replyLanguage } from "./language";
 import { genieInstructions } from "./prompt";
 import { withoutThinking } from "./thinking";
+import { planSwap } from "./swap";
 import { connectGenieTools, type ToolCallLog } from "./tools";
 
 /**
@@ -35,15 +36,16 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
   conv.history.push({ role: "user", content: userText });
   conv.events.push({ kind: "user", text: userText });
   const actor = withStatedRules(conv.actor, userTexts(conv.events));
-  const genie = await connectGenieTools(actor, conv.events, conv.found);
+  const cart = await viewCart(actor);
+  const swap = await planSwap(actor, cart, userText);
+  const genie = await connectGenieTools(actor, conv.events, conv.found, swap);
   const before = conv.history.flatMap((m) => (m.role === "assistant" ? [typeof m.content === "string" ? m.content : m.content.map((p) => (p.type === "text" ? p.text : "")).join("\n")] : [])).join("\n");
   const t0 = Date.now();
-  const cart = await viewCart(actor);
   const language = replyLanguage(userTexts(conv.events));
   try {
     const res = await generateText({
       model: genieModel(modelId, fetchImpl),
-      instructions: genieInstructions(actor, cart, { usual: await usualFor(actor), language }),
+      instructions: genieInstructions(actor, cart, { usual: await usualFor(actor), swap, language }),
       messages: trimHistory(conv.history),
       tools: genie.tools,
       stopWhen: genieStopWhen,

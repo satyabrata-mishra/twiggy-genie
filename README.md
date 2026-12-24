@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 313 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 325 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -88,7 +88,7 @@ npx @modelcontextprotocol/inspector --cli http://localhost:3000/mcp --transport 
 | `track_order` | Returns the status, timeline and time remaining. Defaults to the latest order. |
 | `cancel_order` | Cancels an order before it is out for delivery. |
 
-`search_restaurants`, `get_menu` and `add_to_cart` also take `avoid_allergens`, for an allergy the user mentions that isn't in their profile. It can only add to the profile. `allergy_warning` in a result means an allergy can't be checked against the menu data.
+`search_restaurants`, `get_menu`, `add_to_cart` and `preview_order` also take `avoid_allergens`, for an allergy the user mentions that isn't in their profile. It can only add to the profile. `allergy_warning` in a result means an allergy can't be checked against the menu data.
 
 Every tool has typed input and output schemas. Errors come back as `isError` results with a stable code, `{"error":{"code","message",...}}`. The codes are:
 
@@ -106,6 +106,7 @@ Every tool has typed input and output schemas. Errors come back as `isError` res
 - **Live tracking:** `GET /api/orders/:id/events` is a Server-Sent Events stream. The order card and the chat update when the status changes, including when the order is cancelled elsewhere.
 - **Rate limits:** the fixed instructions come first in the prompt so Groq can cache them, since cached tokens don't count towards its limits. If the main model is still rate limited, the same request goes to each of `GENIE_FALLBACK_MODELS` in turn (default `openai/gpt-oss-20b`, then `qwen/qwen3.8-27b`). If all are busy but one is free within 20 seconds, Genie waits for it. Old search results are dropped from the history, so a long chat stays under the per-minute limit.
 - **Allergies said in the chat (`kernel/stated.ts`):** "I'm allergic to soy" or "no dairy" is found in code and applied to search, cart and order for the rest of the chat. It can only make the profile stricter.
+- **Swaps (`swap.ts`):** for "swap it for something less spicy" (or cheaper), code finds the dishes that are different and really milder, in the same restaurant first. The model picks one of them, any other dish is refused, and code takes the old dish out once the new one is in.
 - **Allergen claims (`allergen-claims.ts`):** if a reply says a dish contains, or is free of, something the menu data contradicts, code adds a correction.
 - **Hinglish and Hindi:** code detects the language from the last few messages and tells the model which one to answer in.
 - **Voice:** the mic button records up to 30 seconds and Groq Whisper turns it into text. If Genie is waiting for a yes, the text goes into the message box for you to send, so a misheard word can't place an order. "Read aloud" uses the browser's own voice.
@@ -214,6 +215,7 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | The first `place_order` call could already acknowledge a total above ₹2,000 (outside review) | The server took the flag's word for it | The first call is always refused and recorded |
 | On a long turn the second fallback model refused the request as too large (new intents X5 and X7) | Tool schemas and search results had grown past its 7,000 tokens a minute | Shorter schemas and search results, old results leave the history, and code drops the oldest results from a request that is still too long |
 | "I'd like a rogan josh" was answered with "there isn't any", which is false (new intent X7, `qwen3.8-27b`) | The model left every search filter empty, five times | If the model gives no filters but the user named a dish, code searches for that dish |
+| "Something milder" was answered with the same dish, just as spicy, from another restaurant (outside review) | The prompt described a swap, and nothing checked the result | Code works out which dishes fit and refuses the rest |
 | "I have a sesame allergy" was answered with a dosa and no warning (new intent X6) | The model got the warning and left it out | Code adds the warning once per chat |
 | Two of the 8 injected restaurants weren't detected (R007, R077) | The patterns missed them, and the test had the same incomplete list | More patterns, and the test now works out the answer from the dataset |
 

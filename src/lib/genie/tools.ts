@@ -6,6 +6,7 @@ import { buildMcpServer } from "@/lib/mcp/server";
 import { dishNamesIn, type Actor } from "@/lib/commerce";
 import { compactForModel } from "./compact";
 import { dishesIn, type DishOption } from "./dishes";
+import { swapRefusal, type Swap } from "./swap";
 import { decidePlaceOrder, previewEvent, userTexts, type GateEvent } from "./gate";
 import { replyLanguage } from "./language";
 
@@ -39,7 +40,7 @@ export function cleanDishId(raw: unknown): string {
 /** The server checks these limits anyway, and says so. The model doesn't need to read them in every request. */
 const LIMITS = ["maxLength", "maxItems", "minimum", "maximum", "exclusiveMinimum"] as const;
 /** Genie always gets six restaurants, and a stated allergy already applies to menus (withStatedRules). */
-const HIDDEN: Record<string, string[]> = { search_restaurants: ["limit"], get_menu: ["avoid_allergens"] };
+const HIDDEN: Record<string, string[]> = { search_restaurants: ["limit"], get_menu: ["avoid_allergens"], preview_order: ["avoid_allergens"] };
 
 /** The same schema in fewer tokens: `anyOf: [{type: X}, {type: "null"}]` → `type: [X, "null"]`, without limits. */
 function shortSchema(schema: JSONSchema7, tool: string): JSONSchema7 {
@@ -71,7 +72,7 @@ async function missingQuery(args: Record<string, unknown>, said: string): Promis
   return (await dishNamesIn(said)).join(", ") || null;
 }
 
-export async function connectGenieTools(actor: Actor, events: GateEvent[], earlier: DishOption[] = []): Promise<GenieTools> {
+export async function connectGenieTools(actor: Actor, events: GateEvent[], earlier: DishOption[] = [], swap: Swap | null = null): Promise<GenieTools> {
   const server = buildMcpServer(actor);
   const [clientT, serverT] = InMemoryTransport.createLinkedPair();
   await server.connect(serverT);
@@ -80,6 +81,8 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
   const { tools: mcpTools } = await client.listTools();
   const calls: ToolCallLog[] = [];
   const now: DishOption[] = []; // dishes this turn's searches returned
+  let swapped = false; // the swap they asked for is done (this turn)
+  let avoid: unknown[] = []; // allergens the model passed on this turn
   let unavailable: string | null = null; // the restaurant they named can't serve them (this turn)
 
   async function callMcp(name: string, args: Record<string, unknown>) {
@@ -129,6 +132,24 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
           return askedAlready ? callMcp(t.name, order) : placed;
         }
 
+        if (Array.isArray(args.avoid_allergens)) avoid = [...new Set([...avoid, ...args.avoid_allergens])];
+
+        // A swap is one step: the new dish goes in, then code takes the old one out.
+        if (t.name === "add_to_cart" && swap) {
+          const removesOld = args.dish_id === swap.old.dish_id && args.quantity === 0;
+          if (removesOld && swapped) return callMcp("view_cart", {});
+          const refusal = removesOld
+            ? { code: "SWAP_ADD_FIRST", message: `Add the new dish first. ${swap.old.name} is then taken out for you.` }
+            : !swapped && !swap.options.some((o) => o.dish_id === args.dish_id)
+              ? { code: "SWAP_DOESNT_FIT", message: swapRefusal(swap) }
+              : null;
+          if (refusal) {
+            calls.push({ name: t.name, input: args, ok: false, code: refusal.code, ms: 0 });
+            return { error: refusal };
+          }
+          if (!swapped) Object.assign(args, { quantity: args.quantity ?? swap.old.quantity, ...(swap.elsewhere ? { replace_cart: true } : {}) });
+        }
+
         if (t.name === "add_to_cart" && args.quantity !== 0) {
           // The user named a restaurant we can't offer. Another one needs their say first.
           if (unavailable) {
@@ -137,7 +158,12 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
           }
         }
 
-        const out = await callMcp(t.name, args);
+        let out = await callMcp(t.name, args);
+        if (t.name === "add_to_cart" && swap && !swapped && !("error" in out)) {
+          swapped = true;
+          const old = { dish_id: swap.old.dish_id, mode: "set", quantity: 0 };
+          if ((out as { items: { dish_id: string }[] }).items.some((i) => i.dish_id === old.dish_id)) out = await callMcp("add_to_cart", old);
+        }
         if (t.name === "search_restaurants") now.push(...dishesIn(out));
         if (t.name === "search_restaurants") unavailable ??= (out as { restaurant_unavailable?: { reason: string } }).restaurant_unavailable?.reason ?? null;
         if (t.name === "preview_order") {
@@ -147,7 +173,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
         // Every cart change gets a fresh preview automatically. Left to the prompt, the
         // model sometimes asked "shall I place it?" with no preview behind the question.
         if (t.name === "add_to_cart" && ((out as { item_count?: number }).item_count ?? 0) > 0) {
-          const preview = await callMcp("preview_order", {});
+          const preview = await callMcp("preview_order", avoid.length ? { avoid_allergens: avoid } : {});
           const ev = previewEvent(preview);
           if (ev) events.push(ev);
           return { ...out, preview };

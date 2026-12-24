@@ -188,6 +188,8 @@ export const cartOutput = z.object({
 
 // ---------- orders ----------
 
+export const previewInput = { avoid_allergens: avoidAllergens };
+
 export const previewOutput = z.object({
   confirmation_id: z.string().describe("Pass to place_order after the user says yes. Single use, expires."),
   expires_at: z.string(),

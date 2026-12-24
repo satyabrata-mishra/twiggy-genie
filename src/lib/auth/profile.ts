@@ -22,8 +22,7 @@ export const profileInputSchema = z.object({
     }),
   allergens: z
     .array(z.string())
-    .optional()
-    .default([])
+    .nullish()
     .transform((a) => profileAllergens(a)),
   city: z.string().transform((v, ctx) => {
     const c = normalizeCity(v);
@@ -34,7 +33,7 @@ export const profileInputSchema = z.object({
     return c;
   }),
   address: z.string().trim().min(1).max(300).optional(),
-  budget: z.coerce.number().int().positive().max(100_000).optional().default(500),
+  budget: z.preprocess((v) => v ?? undefined, z.coerce.number().int().positive().max(100_000).optional().default(500)),
 });
 
 export type ProfileInput = z.input<typeof profileInputSchema>;

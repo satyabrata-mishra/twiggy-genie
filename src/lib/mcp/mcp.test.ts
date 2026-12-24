@@ -131,6 +131,22 @@ describe("/mcp", () => {
     await elsewhere.close();
   });
 
+  it("answers bad arguments with a stable code", async () => {
+    const c = await connect(await token({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 }));
+    expect(errCode(await call(c, "add_to_cart", { dish_id: "D0001", quantity: "lots" }))).toBe("INVALID_INPUT");
+    expect(errCode(await call(c, "get_menu", {}))).toBe("INVALID_INPUT");
+    expect(errCode(await call(c, "no_such_tool"))).toBe("INVALID_INPUT");
+    await c.close();
+  });
+
+  it("checks an allergy mentioned after the dish was added, at the preview", async () => {
+    const c = await connect(await token({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 1000 }));
+    await call(c, "add_to_cart", { dish_id: "D0010" }); // Lemon Rice (peanut)
+    expect(errCode(await call(c, "preview_order", { avoid_allergens: ["peanuts"] }))).toBe("ALLERGEN_CONFLICT");
+    expect((await call(c, "preview_order")).isError).toBeFalsy();
+    await c.close();
+  });
+
   it("isolates users: one user's token can't see or use another's cart, preview or order", async () => {
     const a = await connect(await token({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 }));
     const b = await connect(await token({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 }));

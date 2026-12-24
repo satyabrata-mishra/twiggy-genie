@@ -55,6 +55,12 @@ describe("POST /api/eval/token", () => {
     expect(await (await post({ diet: "veg", allergens: ["peanut"], city: "Delhi" })).json()).toEqual({ token: expect.any(String) });
   });
 
+  it("takes null as not given, and keeps every unusual allergen from the review", async () => {
+    const saved = async (allergens: unknown) => (await resolveToken((await (await post({ diet: "nonveg", allergens, city: "Delhi", budget: null })).json()).token, "api"))!.profile;
+    expect(await saved(null)).toMatchObject({ allergens: [], budget: 500 });
+    expect((await saved(["fish", "sesame", "mustard", "prawn allergy"])).allergens.sort()).toEqual(["fish", "mustard", "sesame", "shellfish"]);
+  });
+
   it("rejects bad input with 400", async () => {
     expect((await post({ diet: "keto", city: "Pune" })).status).toBe(400);
     expect((await post({ diet: "veg", city: "Atlantis" })).status).toBe(400);

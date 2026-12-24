@@ -50,6 +50,7 @@ The main idea is that the model proposes and code decides. A rule belongs in the
 | Restaurants in another city refused | `commerce/cart.ts`, `commerce/orders.ts` | Everyone |
 | One cart change at a time per user | `lockCart` in `commerce/cart.ts` | Everyone |
 | Allergies the user mentions in the chat | `kernel/stated.ts` for Genie, `avoid_allergens` for MCP clients | Genie by code; other clients must pass it on |
+| A swap is a different and milder (or cheaper) dish | `genie/swap.ts` | Genie |
 | A false statement about allergens is corrected | `genie/allergen-claims.ts` | Genie |
 | Rate limits | `lib/rate-limit.ts`, counted in Postgres | Login, sign-up, eval token, chat, voice |
 | Tone, when to ask, how to summarise | `genie/prompt.ts` | Genie; quality, not safety |

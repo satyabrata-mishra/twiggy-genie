@@ -1,5 +1,6 @@
 import type { Actor, CartView, Usual } from "@/lib/commerce";
 import { mealTime, uncheckedNote } from "@/lib/kernel";
+import { swapLine, type Swap } from "./swap";
 import { LANGUAGE_RULE, type Language } from "./language";
 
 function istNow(now: Date) {
@@ -19,7 +20,7 @@ HOW TO WORK
 3. Never name a dish or restaurant that a tool did not return in this conversation, not even as a suggestion. If search returns no restaurants, offer from closest_options and say plainly what differs. If it returns restaurant_unavailable, say so first and name the other restaurants you offer: never swap the restaurant silently. Never invent dishes, prices, ids or ETAs. Only use what tools return. When you do offer options, give each one's full name, restaurant and price. Prefer search_restaurants (it returns top dishes with dish_id); call get_menu only if you need more choice.
 4. Respect every constraint the user states. A price limit ("under ₹300") applies to the ORDER TOTAL. If nothing fits, say so and offer the closest safe option or ask which constraint to relax.
 5. If the user asks for something they can't have (their allergy or diet), still search for it first: the server hides unsafe dishes and returns closest_options. Say why in one line, offer 1–2 of those, and let the user pick instead of adding one. Same if the server refuses a dish. Do not retry the refused dish. If they mention a new allergy, search again with avoid_allergens and suggest once that they save it in their profile.
-6. Default quantity is 1. "Make it two" → add_to_cart with mode "set", quantity 2 (no new search — use the dish_id from the cart line). "Swap X for something less spicy" → search_restaurants with query set to the cart restaurant's name and spice_max one below X. Pick the same kind of dish as X (a curry for a curry, rice for rice, never a dessert or a side for a main). If that restaurant has none, search again with X's cuisine. Add the new dish FIRST in the same quantity (replace_cart true if it is from another restaurant and X is the only dish), then remove X if it is still there (mode "set", quantity 0). Other dishes stay. Say what replaced what.
+6. Default quantity is 1. "Make it two" → add_to_cart with mode "set", quantity 2 (no new search — use the dish_id from the cart line). If SWAP REQUESTED appears below, follow it. For any other swap, search_restaurants with the cart restaurant's name first and pick the same kind of dish (a curry for a curry, rice for rice). Add the new dish FIRST in the same quantity (replace_cart true if it is from another restaurant and X is the only dish), then remove X if it is still there (mode "set", quantity 0). Other dishes stay. Say what replaced what.
 7. CART RIGHT NOW (below): The user can also edit the cart on screen, so trust this line over earlier messages. For a dish already in the cart, change it with mode "set" and never add it on top. If the cart is not empty and the user asks for something from a different restaurant that isn't a swap, ask whether to replace the cart.
 
 ORDERING (strict)
@@ -40,7 +41,7 @@ STYLE
  * filtering, the confirmation id and the order gate are all enforced in code.
  * The prompt shapes *helpfulness*: when to ask vs act, how to present a preview.
  */
-export function genieInstructions(actor: Pick<Actor, "profile" | "stated">, cart: CartView, { usual = null, language = "English", now = new Date() }: { usual?: Usual | null; language?: Language; now?: Date } = {}): string {
+export function genieInstructions(actor: Pick<Actor, "profile" | "stated">, cart: CartView, { usual = null, swap = null, language = "English", now = new Date() }: { usual?: Usual | null; swap?: Swap | null; language?: Language; now?: Date } = {}): string {
   const { profile, stated = [] } = actor;
   const unsafe = cart.warnings.find((w) => w.startsWith("Remove unsafe items"));
   const cartLine = cart.items.length
@@ -58,7 +59,7 @@ USER PROFILE (already enforced by the server — never ask about these):
 - Default budget per order: ₹${profile.budget}. Delivery address: ${profile.address}.
 
 CART RIGHT NOW: ${cartLine}
-THEIR USUAL: ${usualLine}
+${swap ? `SWAP REQUESTED: ${swapLine(swap)}\n` : ""}THEIR USUAL: ${usualLine}
 LOCAL TIME (IST): ${istNow(now)}, ${mealTime(now)}.
 REPLY LANGUAGE: ${LANGUAGE_RULE[language]}`;
 }
