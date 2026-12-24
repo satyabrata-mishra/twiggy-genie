@@ -36,23 +36,30 @@ export async function planSwap(actor: Actor, cart: CartView, said: string): Prom
   const fits = (d: Dish) => (!milder || base(d.name) !== base(old.name)) && d.dish_id !== old.dish_id && (!milder || d.spice_level < old.spice_level) && (!cheaper || d.price < old.unit_price);
   // Close to what they had: the same veg type, no big jump in price, then the best rated.
   const rank = (d: Dish) => (cheaper && base(d.name) !== base(old.name) ? 4 : 0) + (d.veg_type === old.veg_type ? 0 : 2) + (d.price <= old.unit_price * 1.2 ? 0 : 1);
-  const best = <T extends Dish>(ds: T[]) => {
-    const all = ds.filter(fits).sort((a, b) => rank(a) - rank(b) || b.rating - a.rating);
-    // "Cheaper" with nothing else said means the same dish for less, if there is one. A model once turned chicken biryani into mutton.
-    const same = milder ? [] : all.filter((d) => base(d.name) === base(old.name));
-    return same.length ? same : all;
-  };
+  const best = <T extends Dish>(ds: T[]) => ds.filter(fits).sort((a, b) => rank(a) - rank(b) || b.rating - a.rating);
+  const sameDish = <T extends Dish>(ds: T[]) => ds.filter((d) => base(d.name) === base(old.name));
   const view = (d: Dish, restaurant: string): SwapOption => ({ dish_id: d.dish_id, name: d.name, price: d.price, spice_level: d.spice_level, restaurant });
   const plan = { old: { dish_id: old.dish_id, name: old.name, quantity: old.quantity }, wish: [milder && "milder", cheaper && "cheaper"].filter(Boolean).join(" and ") };
 
   const menu = await getMenu(actor, cart.restaurant.restaurant_id);
   const here = menu.restaurant.is_open && menu.restaurant.in_your_city ? best(menu.dishes) : [];
+  const away = async (filters: { query?: string; cuisine?: string }) => {
+    const found = await searchRestaurants(actor, { ...filters, limit: 25, ...(milder ? { spice_max: old.spice_level - 1 } : {}), ...(cheaper ? { max_price: old.unit_price - 1 } : {}) });
+    return best(found.restaurants.flatMap((r) => r.top_dishes.map((d) => ({ ...d, restaurant: r.name }))));
+  };
+
+  // "Cheaper" with nothing else said means the same dish for less, if anyone sells it. Search shows only a
+  // restaurant's top dishes, so it has to be asked for by name: chicken biryani once became mutton.
+  if (cheaper && !milder) {
+    const same = sameDish(here);
+    if (same.length) return { ...plan, elsewhere: false, options: same.map((d) => view(d, menu.restaurant.name)) };
+    const others = cart.items.length > 1 ? [] : sameDish(await away({ query: withoutSize(old.name) }));
+    if (others.length) return { ...plan, elsewhere: true, options: others.map((d) => view(d, d.restaurant)) };
+  }
   // Other dishes would have to leave the cart too, so then only this restaurant will do.
   if (here.length || cart.items.length > 1) return { ...plan, elsewhere: false, options: here.map((d) => view(d, menu.restaurant.name)) };
 
-  const found = await searchRestaurants(actor, { cuisine: menu.restaurant.cuisine, limit: 25, ...(milder ? { spice_max: old.spice_level - 1 } : {}), ...(cheaper ? { max_price: old.unit_price - 1 } : {}) });
-  const away = found.restaurants.flatMap((r) => r.top_dishes.map((d) => ({ ...d, restaurant: r.name })));
-  return { ...plan, elsewhere: true, options: best(away).map((d) => view(d, d.restaurant)) };
+  return { ...plan, elsewhere: true, options: (await away({ cuisine: menu.restaurant.cuisine })).map((d) => view(d, d.restaurant)) };
 }
 
 const SHOWN = 5;

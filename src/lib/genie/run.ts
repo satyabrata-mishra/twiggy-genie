@@ -57,8 +57,7 @@ export async function runTurn(conv: Conversation, userText: string, modelId = GE
     const settled = await settleReply(text, { actor, genie, cartItems: cart.items.length, language, before });
     const note = settled?.note;
     if (note) conv.history.push({ role: "assistant", content: note });
-    if (settled?.call) {
-      const { toolCallId, input, output } = settled.call;
+    for (const { toolCallId, input, output } of settled?.calls ?? []) {
       const toolName = "add_to_cart";
       conv.history.push(
         { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName, input }] },

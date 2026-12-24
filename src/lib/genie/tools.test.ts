@@ -53,7 +53,7 @@ describe("genie tools", () => {
     const turn = { actor, genie, cartItems: 0, language: "Hinglish" as const };
     expect(await settleClaim("Dish cart me add kar diya. Order kar doon?", turn)).toHaveProperty("note"); // no dish named
     const settled = await settleClaim(`${d.name} from ${d.restaurant}, ₹${d.price}. Cart me add kar diya. Order kar doon?`, turn);
-    expect(settled).toMatchObject({ call: { input: { dish_id: d.dish_id, quantity: 1 }, output: { item_count: 1 } } });
+    expect(settled).toMatchObject({ calls: [{ input: { dish_id: d.dish_id, quantity: 1 }, output: { item_count: 1 } }] });
     expect((await exec(genie, "place_order", {})).error?.code).toBe("AWAITING_USER_CONFIRMATION");
     expect(await settleClaim("Cart me add kar diya.", turn)).toBeNull(); // true by now
     await genie.close();

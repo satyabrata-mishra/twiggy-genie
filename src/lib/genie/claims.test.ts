@@ -54,9 +54,9 @@ describe("false cart claims", () => {
     expect(out.slice(-4).map((c) => c.type)).toEqual(["text-start", "text-delta", "text-end", "finish"]);
     expect(await run(() => null)).toEqual(chunks);
     const call = { toolCallId: "c1", input: { dish_id: "D1", quantity: 1 }, output: { item_count: 1 } };
-    expect((await run(() => ({ call }))).slice(-5).map((c) => c.type)).toEqual(["start-step", "tool-input-available", "tool-output-available", "finish-step", "finish"]);
+    expect((await run(() => ({ calls: [call] }))).slice(-5).map((c) => c.type)).toEqual(["start-step", "tool-input-available", "tool-output-available", "finish-step", "finish"]);
     chunks.splice(5, 0, { type: "error", errorText: "x" });
-    expect(await run(() => ({ call }))).toEqual(chunks); // a broken reply never changes the cart
+    expect(await run(() => ({ calls: [call] }))).toEqual(chunks); // a broken reply never changes the cart
   });
 });
 

@@ -1,5 +1,5 @@
 import type { UIMessageChunk } from "ai";
-import { loadCatalogue, viewCart, type Actor } from "@/lib/commerce";
+import { loadCatalogue, priceCart, viewCart, type Actor } from "@/lib/commerce";
 import { allergenCorrection } from "./allergen-claims";
 import { uncheckedAllergens } from "@/lib/kernel";
 import type { Language } from "./language";
@@ -94,7 +94,9 @@ export function claimedDish(reply: string, found: GenieTools["found"]): { dish: 
   return null;
 }
 
-export type Settled = { note?: string; call?: { toolCallId: string; input: { dish_id: string; quantity: number }; output: Record<string, unknown> } };
+type SettledCall = { toolCallId: string; input: { dish_id: string; quantity: number; mode?: "set" }; output: Record<string, unknown> };
+/** `calls`: cart changes code made because the reply said they had happened. */
+export type Settled = { note?: string; calls?: SettledCall[] };
 /** `before`: what Genie already said in this chat. */
 type FinishedTurn = { actor: Actor; genie: GenieTools; cartItems: number; language: Language; before?: string };
 
@@ -115,11 +117,11 @@ export function uncheckedAllergyNote(reply: string, turn: Pick<FinishedTurn, "ac
 /** Run once the reply is complete: what it says about the cart and about allergens must be true. */
 export async function settleReply(reply: string, turn: FinishedTurn): Promise<Settled | null> {
   const wrong = allergenCorrection(reply, (await loadCatalogue()).dishes.values(), turn.language);
-  const cart = await settleClaim(reply, turn);
+  const cart = turn.cartItems > 0 ? await settleRemoval(reply, turn) : await settleClaim(reply, turn);
   const aboutFood = turn.cartItems > 0 || turn.genie.calls.length > 0;
   const unchecked = aboutFood ? uncheckedAllergyNote(reply, turn) : null;
   const note = [wrong, cart?.note, unchecked].filter(Boolean).join("\n\n");
-  return note || cart?.call ? { ...cart, ...(note ? { note } : {}) } : null;
+  return note || cart?.calls?.length ? { ...cart, ...(note ? { note } : {}) } : null;
 }
 
 /**
@@ -135,14 +137,70 @@ export async function settleClaim(reply: string, turn: FinishedTurn): Promise<Se
   const toolCallId = `claimed_${crypto.randomUUID()}`;
   try {
     const output = (await turn.genie.tools.add_to_cart.execute!(input, { toolCallId, messages: [] } as never)) as Record<string, unknown>;
-    return output.error ? { note } : { call: { toolCallId, input, output } };
+    return output.error ? { note } : { calls: [{ toolCallId, input, output }] };
   } catch (e) {
     console.error("[genie] could not add the claimed dish", e);
     return { note };
   }
 }
 
-/** Streams the reply unchanged, then adds any correction and the missing cart change. */
+const SAYS_REMOVED =
+  /(?<!(?:\b(?:be|not|never|once|if|until|when)|n['’]?t)(?: been| yet)? )\b(?:removed|taken out|took out|taken off|cleared|emptied)\b|(?<!(?:\b(?:be|not)|n['’]?t) )\b(?:taken|took) [^.?!\n]*\b(?:out|off) (?:of )?your cart\b|\bi(?:['’]?ll| will) (?:now |just )?(?:remove|take out)\b|\b(?:hata|nikal|nikaal) (?:diya|di|diye)\b|(?:हटा|निकाल) (?:दिया|दी|दिए)/i;
+const SAYS_EMPTY = /\bcart is (?:now |currently )?empty\b|\bcart (?:ab |abhi )?(?:khaali|khali) (?:hai|ho gaya)\b|कार्ट (?:अब |अभी )?खाली/i;
+const REMOVED_SOME = /\bremoved (?:one|\d+|ek)\b/i; // fewer of a dish, not all of it
+
+const STILL_THERE: Record<Language, (dishes: string) => string> = {
+  English: (d) => `Correction: ${d} is still in your cart. You can take it out there.`,
+  Hinglish: (d) => `Correction: ${d} abhi bhi aapke cart mein hai. Aap use wahan se hata sakte hain.`,
+  Hindi: (d) => `सुधार: ${d} अभी भी आपके कार्ट में है। आप उसे वहाँ से हटा सकते हैं।`,
+};
+
+/** The cart dishes a reply says are gone. `exact`: a name without its size, or "it", doesn't count. */
+export function claimedGone<T extends { name: string }>(reply: string, items: T[], exact = false): T[] {
+  const sentences = reply.replace(/[\u00a0\u2009\u202f]/g, " ").split(/(?<=[.!?।])\s+|\n+/).filter((s) => !s.trim().endsWith("?"));
+  if (sentences.some((s) => SAYS_EMPTY.test(s) && !/\b(?:if|once|when)\b/i.test(s))) return items;
+  const said = sentences.filter((s) => SAYS_REMOVED.test(s) && !REMOVED_SOME.test(s) && !CONDITIONAL.test(s)).map(plain).join("\n");
+  if (!said) return [];
+  const full = items.filter((i) => says(said, i.name));
+  if (full.length || exact) return full;
+  const named = items.filter((i) => says(said, withoutSize(i.name)));
+  if (named.length) return named;
+  return items.length === 1 && /\b(?:it|that|your cart|the dish)\b/.test(said) ? items : [];
+}
+
+/**
+ * After "dairy gives me hives" the model said "I've removed the Dal Makhani" and never did. If the
+ * user can't have the dish, code takes it out, so the reply becomes true. Any other dish stays, and code corrects the reply.
+ */
+async function settleRemoval(reply: string, turn: FinishedTurn): Promise<Settled | null> {
+  if (turn.genie.calls.some((c) => c.ok && c.name === "place_order")) return null; // an order empties the cart too
+  const { lines, unsafe } = await priceCart(turn.actor);
+  // A dish changed this turn is as it should be. After a swap the new one often has the old one's name in another size.
+  const changed = turn.genie.calls.filter((c) => c.ok && c.name === "add_to_cart").map((c) => (c.input as { dish_id?: string }).dish_id);
+  const others = lines.map((l) => ({ dish_id: l.dish.id, name: l.dish.name })).filter((d) => !changed.includes(d.dish_id));
+  const gone = claimedGone(reply, others, changed.length > 0);
+  const calls: SettledCall[] = [];
+  const still: string[] = [];
+  for (const d of gone) {
+    if (!unsafe.some((u) => u.dish_id === d.dish_id)) {
+      still.push(d.name);
+      continue;
+    }
+    const input = { dish_id: d.dish_id, quantity: 0, mode: "set" as const };
+    const toolCallId = `removed_${crypto.randomUUID()}`;
+    try {
+      const output = (await turn.genie.tools.add_to_cart.execute!(input, { toolCallId, messages: [] } as never)) as Record<string, unknown>;
+      if (output.error) throw output.error;
+      calls.push({ toolCallId, input, output });
+    } catch (e) {
+      console.error("[genie] could not remove the dish", e);
+      still.push(d.name);
+    }
+  }
+  return gone.length ? { calls, ...(still.length ? { note: STILL_THERE[turn.language](still.join(", ")) } : {}) } : null;
+}
+
+/** Streams the reply unchanged, then adds any correction and the missing cart changes. */
 export function appendSettled(settle: (reply: string) => Promise<Settled | null>): TransformStream<UIMessageChunk, UIMessageChunk> {
   let reply = "";
   let broken = false; // stopped or failed: leave the cart alone
@@ -158,8 +216,7 @@ export function appendSettled(settle: (reply: string) => Promise<Settled | null>
         out.enqueue({ type: "text-delta", id, delta: settled.note });
         out.enqueue({ type: "text-end", id });
       }
-      if (settled?.call) {
-        const { toolCallId, input, output } = settled.call;
+      for (const { toolCallId, input, output } of settled?.calls ?? []) {
         out.enqueue({ type: "start-step" });
         out.enqueue({ type: "tool-input-available", toolCallId, toolName: "add_to_cart", input, dynamic: true });
         out.enqueue({ type: "tool-output-available", toolCallId, output, dynamic: true });

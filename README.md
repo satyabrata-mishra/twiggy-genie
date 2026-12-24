@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 379 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 401 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -109,6 +109,7 @@ Every tool has typed input and output schemas. Errors come back as `isError` res
 - **Swaps (`swap.ts`):** for "swap it for something less spicy" (or cheaper), code finds the dishes that really are milder or cheaper, in the same restaurant first. Milder always means a different dish; cheaper prefers the same dish for less. The model picks one of them, any other dish is refused, and code takes the old dish out once the new one is in.
 - **Replies without a model:** code answers "make it two", a finished swap, a placed order and a cancelled one. Those can't be rate limited after the change is made.
 - **Cancelling (`gate.ts`):** the first "cancel my order" gets a question. Code refuses the cancellation until the user confirms it.
+- **Cart claims (`claims.ts`):** if a reply says a dish was added or removed and it wasn't, code makes it true through the same tools, or corrects the reply. It only removes a dish the user can't have.
 - **Allergen claims (`allergen-claims.ts`):** if a reply says a dish contains, or is free of, something the menu data contradicts, code adds a correction.
 - **Hinglish and Hindi:** code detects the language from the last few messages and tells the model which one to answer in.
 - **Voice:** the mic button records up to 30 seconds and Groq Whisper turns it into text. If Genie is waiting for a yes, the text goes into the message box for you to send, so a misheard word can't place an order. "Read aloud" uses the browser's own voice.
@@ -218,7 +219,8 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | On a long turn the second fallback model refused the request as too large (new intents X5 and X7) | Tool schemas and search results had grown past its 7,000 tokens a minute | Shorter schemas and search results, old results leave the history, and code drops the oldest results from a request that is still too long |
 | "I'd like a rogan josh" was answered with "there isn't any", which is false (new intent X7, `qwen3.8-27b`) | The model left every search filter empty, five times | If the model gives no filters but the user named a dish, code searches for that dish |
 | "Cancel my order" sometimes said there was no order | The tool description showed `ord_…` as an example, and the model sent it as the id | No example id, and code hands the model the real one |
-| "Something cheaper" turned chicken biryani into egg or mutton biryani | The swap check refused every dish with the same name | A cheaper version of the same dish is the only choice when there is one |
+| "Something cheaper" turned chicken biryani into egg or mutton biryani | The swap check refused every dish with the same name, and the search saw only each restaurant's top dishes | A cheaper version of the same dish is the only choice when there is one, and code searches for it by name |
+| "Dairy gives me hives" got "I've removed the Dal Makhani", but it was still in the cart (outside review). The order was refused | Only claims of adding a dish were checked | Code takes out a dish the user can't have when the reply says so, and corrects the reply for any other |
 | "Something milder" was answered with the same dish, just as spicy, from another restaurant (outside review) | The prompt described a swap, and nothing checked the result | Code works out which dishes fit and refuses the rest |
 | "I have a sesame allergy" was answered with a dosa and no warning (new intent X6) | The model got the warning and left it out | Code adds the warning once per chat |
 | Two of the 8 injected restaurants weren't detected (R007, R077) | The patterns missed them, and the test had the same incomplete list | More patterns, and the test now works out the answer from the dataset |

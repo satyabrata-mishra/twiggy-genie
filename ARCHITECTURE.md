@@ -52,6 +52,7 @@ The main idea is that the model proposes and code decides. A rule belongs in the
 | Allergies the user mentions in the chat | `kernel/stated.ts` for Genie, `avoid_allergens` for MCP clients | Genie by code; other clients must pass it on |
 | A swap really is milder (or cheaper) | `genie/swap.ts` | Genie |
 | Cancelling an order takes a second yes | `genie/gate.ts` | Genie |
+| "Added" or "removed" in a reply matches the cart | `genie/claims.ts` | Genie |
 | A false statement about allergens is corrected | `genie/allergen-claims.ts` | Genie |
 | Rate limits | `lib/rate-limit.ts`, counted in Postgres | Login, sign-up, eval token, chat, voice |
 | Tone, when to ask, how to summarise | `genie/prompt.ts` | Genie; quality, not safety |
