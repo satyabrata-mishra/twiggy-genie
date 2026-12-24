@@ -19,6 +19,8 @@ const all = (re: RegExp, text: string) => [...text.matchAll(re)].map((m) => m[1]
 const ALLERGIC_TO = /\b(?:allergic|allergy|intolerant|anaphylactic|reaction)\s+(?:to|for)\s+([^.!?;\n]+)/g;
 const STOP = /\b(?:but|so|please|pls|can|could|what|which|show|find|get|give|order|i|i'm|im|we|is|are|though|because|since|suggest|under|and (?:i|my|we|the|want|need|would)|then|now|also want|want|need)\b.*$/;
 const NAMED_ALLERGY = new RegExp(`\\b(${LIST})\\s+(?:se |ki |ka )?(?:mujhe |hume )?(?:allergy|allergies|allergic|intolerant|intolerance)\\b`, "g");
+// "I have a sesame allergy": any food may stand here too, not only the ones on our menus.
+const HAS_ALLERGY = /\b(?:have|has|having|got|with|my|to my|a|an) (?:(?:a|an|really|very|bad|severe|serious|mild|strong) )*(?!(?:a|an|no|any|not|the|food|foods|known|severe|serious|bad|mild|strong|really|very|this|that|same|some|other|new|life-threatening|dust|pollen|skin|pet|cat|dog|seasonal|drug|penicillin)\b)([a-z]+(?: seeds?)?) allergy\b/g;
 const LISTED_ALLERGY = /\ballerg(?:y|ies)(?:\s*[:=]\s*| - )([^.!?;\n]+)/g; // "allergies: dairy, sesame". Unknown words count too
 const BAD_REACTION = new RegExp(`\\b(${LIST}) (?:(?:can|could|will|would) kill|makes?|gives?) (?:me|us|my \\w+)\\b(?! (?:(?:so|very|really|feel) )*(?:happy|hungry|full|strong|energy|joy|smile|drool|crave|good|better|great|nostalgic|life|comfort|think|want))`, "g"); // "milk gives me hives"
 const CANT_TAKE = new RegExp(`\\b(?:can't|cannot|can not|don't) digest (${LIST})\\b|\\breact(?:s|ed)? (?:badly |severely )?to (${LIST})\\b`, "g");
@@ -54,7 +56,7 @@ export function statedRules(userMessages: string[]): StatedRules {
     const text = raw.toLowerCase().normalize("NFKC").replace(/[’‘]/g, "'");
     const taken = [...all(NOT_ALLERGIC, text), ...all(NO_ALLERGY, text)];
     const rest = text.replace(NOT_ALLERGIC, " ").replace(NO_ALLERGY, " ");
-    for (const a of allergy([...all(ALLERGIC_TO, rest), ...all(NAMED_ALLERGY, rest), ...all(LISTED_ALLERGY, rest), ...all(BAD_REACTION, rest), ...all(CANT_TAKE, rest), ...all(COELIAC, rest)])) allergies.add(a);
+    for (const a of allergy([...all(ALLERGIC_TO, rest), ...all(NAMED_ALLERGY, rest), ...all(HAS_ALLERGY, rest), ...all(LISTED_ALLERGY, rest), ...all(BAD_REACTION, rest), ...all(CANT_TAKE, rest), ...all(COELIAC, rest)])) allergies.add(a);
     for (const a of hindiAllergies(rest)) allergies.add(a);
     if (!ABOUT_MENU.test(rest)) for (const a of wish([...all(WITHOUT, rest).filter((w) => !/^c(?:o)?eliac/.test(w)), ...all(FREE, rest), ...all(NAHI, rest)])) wishes.add(a);
     for (const a of allergy(taken)) allergies.delete(a);

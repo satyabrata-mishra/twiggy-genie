@@ -190,13 +190,14 @@ describe("agent helpers", () => {
   const preview: GateEvent = { kind: "preview", confirmationId: "cnf_1", total: 300, highValue: false, overBudget: false, signature: "a" };
   const yes: GateEvent = { kind: "user", text: "yes" };
 
-  it("places the order in code only for a confirmed, non-empty cart, on the first step", () => {
+  it("places the order in code only for a confirmed, non-empty cart, on the first step", async () => {
     const placed = (events: GateEvent[], items: number, stepNumber = 0) => !!(prepareGenieStep(events, items)({ stepNumber }) as { model?: unknown } | undefined)?.model;
-    expect(placed([preview, yes], 1)).toBe(true);
+    const firstTool = async (events: GateEvent[]) => (await (prepareGenieStep(events, 1)({ stepNumber: 0 }) as unknown as { model: { doGenerate: () => Promise<{ content: { toolName?: string }[] }> } }).model.doGenerate()).content[0].toolName;
+    expect(await firstTool([preview, yes])).toBe("place_order");
     expect(placed([preview, yes], 1, 1)).toBe(false);
     expect(placed([preview, yes], 0)).toBe(false); // "ok" after the order went through
     expect(placed([preview, { kind: "user", text: "make it two" }], 1)).toBe(false);
-    expect(placed([{ ...preview, highValue: true }, yes], 1)).toBe(false);
+    expect(await firstTool([{ ...preview, highValue: true }, yes])).toBe("preview_order"); // asks again, doesn't order
   });
 
   it.each([

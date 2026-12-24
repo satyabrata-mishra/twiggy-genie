@@ -4,7 +4,7 @@ import type { LanguageModelV4, LanguageModelV4FinishReason, LanguageModelV4Strea
 import { isStepCount, pruneMessages, type ModelMessage } from "ai";
 import type { Swap } from "./swap";
 import { decidePlaceOrder, userTexts, type GateEvent } from "./gate";
-import { CART_CHANGED, NOT_ORDERED, NOT_YET, ORDER_CANCELLED, ORDER_PLACED, quantityOnly, replyLanguage, wantsAnything, type Language } from "./language";
+import { CART_CHANGED, NOT_ORDERED, NOT_YET, ORDER_CANCELLED, ORDER_PLACED, quantityOnly, replyLanguage, SECOND_YES, wantsAnything, type Language } from "./language";
 
 export const GENIE_MODEL = process.env.GENIE_MODEL ?? "openai/gpt-oss-120b";
 export const MAX_STEPS = 10;
@@ -210,13 +210,22 @@ function changedReply(step: StepResults | undefined, swap: Swap | null, language
   const item = cart?.items?.find((i) => i.dish_id === (change!.input as { dish_id?: string }).dish_id);
   if (!item || !cart?.preview?.confirmation_id) return null; // refused, or it can't be ordered: the model explains
   const p = cart.preview;
-  return CART_CHANGED[language]({ name: item.name, quantity: item.quantity, price: item.unit_price, instead: swap?.old.name ?? null, from: swap?.elsewhere ? (cart.restaurant?.name ?? null) : null, total: p.total, over: p.high_value ? "₹2,000" : p.over_budget ? `₹${p.budget}` : null });
+  return CART_CHANGED[language]({ name: item.name, quantity: item.quantity, price: item.unit_price, instead: swap?.old.name ?? null, from: swap?.elsewhere ? (cart.restaurant?.name ?? null) : null, total: p.total, over: limitPassed(p) });
 }
 
 /** The reply once an order is placed, or null if the last step didn't place one. */
 function placedReply(step: StepResults | undefined, language: Language): string | null {
   const placed = step?.toolResults.find((r) => r.toolName === "place_order")?.output as { order_id?: string; eta_minutes: number; restaurant: { name: string } } | undefined;
   return placed?.order_id ? ORDER_PLACED[language](placed.restaurant.name, placed.eta_minutes) : null;
+}
+
+const limitPassed = (p: { high_value?: boolean; over_budget?: boolean; budget?: number }) => (p.high_value ? "₹2,000" : p.over_budget ? `₹${p.budget}` : null);
+
+/** The question for the second yes, or null if the cart changed on screen and no longer needs one. */
+function secondYesReply(step: StepResults | undefined, language: Language): string | null {
+  const p = step?.toolResults.find((r) => r.toolName === "preview_order")?.output as { confirmation_id?: string; total: number; high_value?: boolean; over_budget?: boolean; budget?: number } | undefined;
+  const over = p?.confirmation_id ? limitPassed(p) : null;
+  return over ? SECOND_YES[language](p!.total, over) : null;
 }
 
 /** The reply once an order is cancelled, or null. */
@@ -235,6 +244,8 @@ function cancelledReply(step: StepResults | undefined, language: Language): stri
  * "Surprise me" starts with a search for the same reason: the model is told to offer real dishes,
  * but often only asked which cuisine. Not when dishes were already offered: then "anything" means those.
  *
+ * The first yes to an order that needs two is answered by code as well, so the amount is always exact.
+ *
  * "Make it two" with one dish in the cart needs no model at all, and a swap needs it only to pick
  * the dish. Each call saved is one that can't be rate limited.
  *
@@ -247,10 +258,14 @@ export function prepareGenieStep(events: GateEvent[], cartItems: number, offered
   const browse = !cartItems && !offered && wantsAnything(said.at(-1) ?? "");
   const asked = !!said.at(-1)?.includes("?");
   const quantity = onlyDish ? quantityOnly(said.at(-1) ?? "") : null;
+  const second = !decision.allowed && decision.code === "AWAITING_SECOND_CONFIRMATION" && cartItems > 0;
   const more = said.slice(-2).some((t) => WANTS_MORE.test(t)); // "yes" may answer "cancel it and get me a dosa"
   return ({ stepNumber, steps = [] }: { stepNumber: number; steps?: StepResults[] }) => {
     const reply = asked ? null : (placedReply(steps.at(-1), replyLanguage(said)) ?? (more ? null : cancelledReply(steps.at(-1), replyLanguage(said))) ?? (quantity || (swap && !WANTS_MORE.test(said.at(-1)!.replace(/\binstead\b/i, ""))) ? changedReply(steps.at(-1), swap, replyLanguage(said)) : null));
     if (reply) return { model: codeStep({ type: "text", text: reply }) };
+    if (second && stepNumber === 0) return { model: codeStep({ type: "tool-call", toolCallId: `second_${crypto.randomUUID()}`, toolName: "preview_order", input: "{}" }) };
+    const again = second && stepNumber === 1 ? secondYesReply(steps.at(-1), replyLanguage(said)) : null;
+    if (again) return { model: codeStep({ type: "text", text: again }) };
     if (stepNumber === MAX_STEPS - 1) return { toolChoice: "none" as const };
     if (cartItems > 0 && stepNumber === 0 && said.at(-1) === NOT_YET) return { model: codeStep({ type: "text", text: NOT_ORDERED[replyLanguage(said)] }) };
     if (quantity && stepNumber === 0) return { model: codeStep({ type: "tool-call", toolCallId: `quantity_${crypto.randomUUID()}`, toolName: "add_to_cart", input: JSON.stringify({ dish_id: onlyDish, mode: "set", quantity }) }) };

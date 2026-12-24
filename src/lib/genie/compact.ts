@@ -42,7 +42,7 @@ function arrivesIn(tool: string, o: Obj) {
 /** The rule is in the prompt too, but next to English tool text the models drifted into English. */
 const sayItIn = (language: Language) => (language === "English" ? {} : { reply_language: `${language}, every sentence. Copy dish and restaurant names exactly as written here, in English letters: the app turns them into buttons` });
 
-export function compactForModel(tool: string, out: unknown, language: Language = "English"): unknown {
+export function compactForModel(tool: string, out: unknown, language: Language = "English", bestMatch = false): unknown {
   if (!out || typeof out !== "object") return out;
   const o = out as Obj;
   if ("error" in o) return o; // errors are short and the code matters
@@ -56,7 +56,7 @@ export function compactForModel(tool: string, out: unknown, language: Language =
       return {
         ...(gone ? { restaurant_unavailable: gone.reason } : {}),
         restaurants: rs.slice(0, 6).map((r, i) => restaurant(r, i)), // whatever limit the model asked for
-        ...(rs.length ? { next: "If the request had any detail (dish, cuisine, diet, meal type, price, time), call add_to_cart now with the best match. Don't list options. List 2-3 only if it had no detail at all, or if they asked what is available." } : {}),
+        ...(rs.length ? { next: bestMatch ? "The request has a detail. Call add_to_cart NOW with the best match: nothing is ordered until the user says yes. Don't list options or ask which one. (If they asked for no food at all, just answer. If the dish they named was left out for their diet or allergy, say so and offer this one instead.)" : "If the request had any detail (dish, cuisine, diet, meal type, price, time), call add_to_cart now with the best match. Don't list options. List 2-3 only if it had no detail at all, or if they asked what is available." } : {}),
         ...(closest ? { closest_options: { reason: closest.reason, restaurants: closest.restaurants.map((r, i) => restaurant(r, i)), how_to_say_it: "Give the reason as a person would, in one short sentence. Never mention a server, tools, or hidden or unsafe items." } } : {}),
         ...(hidden?.count ? { hidden_for_safety: hidden.count, e_g: hidden.examples.slice(0, 2).map((e) => `${e.dish}: ${e.reasons[0]}`) } : {}),
         ...(o.allergy_warning ? { allergy_warning: o.allergy_warning } : {}),

@@ -27,6 +27,9 @@ const FREE = [
 const sayNuts = (text: string) => /(?<!tree )\bnuts\b/.test(text.replace(/tree-nuts/g, ""));
 const named = (text: string) => CANONICAL_ALLERGENS.filter((a) => new RegExp(`\\b(?:${WORDS[a]})\\b`).test(a === "peanut" ? text : text.replace(/peanuts?/g, "")));
 
+/** "The closest match to egg fried rice that's safe for you" is about another dish. */
+const COMPARED = /\b(?:match (?:to|for)|closest to|similar to|(?:alternative|substitute|replacement|swap) (?:to|for)|instead of|in place of) (?:the |your |an? )?$/;
+
 const NOTE: Record<Language, (dish: string, lists: string) => string> = {
   English: (d, l) => `Correction: the menu lists ${l} for ${d}.`,
   Hinglish: (d, l) => `Correction: menu ke hisaab se ${d} mein ${l} hai.`,
@@ -57,6 +60,7 @@ export function allergenCorrection(reply: string, menu: Iterable<MenuDish>, lang
     let dishes = dishesNamed(sentence);
     if (!dishes.length && /^\W*(?:it|it's|this)\b/.test(sentence)) dishes = whole; // "I picked X. It's dairy-free."
     if (dishes.length !== 1) continue; // which dish is meant isn't certain
+    if (COMPARED.test(sentence.slice(0, sentence.indexOf(dishes[0])))) continue;
     const dish = byName.get(dishes[0])!;
     if (dish.mixed) continue;
     const text = sentence.replaceAll(dishes[0], " ");

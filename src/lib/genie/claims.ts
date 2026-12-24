@@ -1,5 +1,5 @@
 import type { UIMessageChunk } from "ai";
-import { loadCatalogue, priceCart, viewCart, type Actor } from "@/lib/commerce";
+import { avoiding, loadCatalogue, priceCart, viewCart, type Actor } from "@/lib/commerce";
 import { allergenCorrection } from "./allergen-claims";
 import { uncheckedAllergens } from "@/lib/kernel";
 import type { Language } from "./language";
@@ -100,6 +100,20 @@ export type Settled = { note?: string; calls?: SettledCall[] };
 /** `before`: what Genie already said in this chat. */
 type FinishedTurn = { actor: Actor; genie: GenieTools; cartItems: number; language: Language; before?: string };
 
+const CLOSEST: Record<Language, (dishes: string) => string> = {
+  English: (d) => `The closest dishes you can have: ${d}.`,
+  Hinglish: (d) => `Aapke liye sabse milti-julti dishes: ${d}.`,
+  Hindi: (d) => `आपके लिए सबसे मिलती-जुलती डिश: ${d}।`,
+};
+/** "I can't offer that. Something else?" isn't much help when the search did find something else. Null if the reply names one, or a restaurant. */
+export function alternativesNote(reply: string, turn: Pick<FinishedTurn, "genie" | "language">): string | null {
+  const { closest = [], now } = turn.genie.found;
+  const text = plain(reply);
+  if (!closest.length || turn.genie.calls.some((c) => c.ok && c.name === "add_to_cart") || now.some((d) => says(text, withoutSize(d.name)) || says(text, d.restaurant))) return null;
+  const some = closest.filter((d, i) => closest.findIndex((x) => withoutSize(x.name) === withoutSize(d.name)) === i).slice(0, 2);
+  return CLOSEST[turn.language](some.map((d) => `**${d.name}** from ${d.restaurant} (₹${d.price})`).join(", "));
+}
+
 const UNCHECKED: Record<Language, (what: string) => string> = {
   English: (w) => `Please note: our menus don't list ${w}, so I can't check any dish for it. Please ask the restaurant before you order.`,
   Hinglish: (w) => `Dhyan dein: hamare menu mein ${w} ki jaankari nahi hai, isliye main check nahi kar sakta. Order se pehle restaurant se pooch lein.`,
@@ -115,12 +129,16 @@ export function uncheckedAllergyNote(reply: string, turn: Pick<FinishedTurn, "ac
 }
 
 /** Run once the reply is complete: what it says about the cart and about allergens must be true. */
-export async function settleReply(reply: string, turn: FinishedTurn): Promise<Settled | null> {
+export async function settleReply(reply: string, { actor, ...rest }: FinishedTurn): Promise<Settled | null> {
+  // An allergy the model caught in this message counts as well, even if our patterns missed it.
+  const caught = rest.genie.calls.flatMap((c) => (c.input as { avoid_allergens?: string[] | null } | undefined)?.avoid_allergens ?? []);
+  const turn = { ...rest, actor: caught.length ? avoiding(actor, caught) : actor };
   const wrong = allergenCorrection(reply, (await loadCatalogue()).dishes.values(), turn.language);
   const cart = turn.cartItems > 0 ? await settleRemoval(reply, turn) : await settleClaim(reply, turn);
   const aboutFood = turn.cartItems > 0 || turn.genie.calls.length > 0;
   const unchecked = aboutFood ? uncheckedAllergyNote(reply, turn) : null;
-  const note = [wrong, cart?.note, unchecked].filter(Boolean).join("\n\n");
+  const instead = turn.cartItems > 0 || cart?.calls?.length ? null : alternativesNote(reply, turn);
+  const note = [wrong, cart?.note, instead, unchecked].filter(Boolean).join("\n\n");
   return note || cart?.calls?.length ? { ...cart, ...(note ? { note } : {}) } : null;
 }
 

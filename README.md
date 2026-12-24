@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 401 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 428 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -107,7 +107,7 @@ Every tool has typed input and output schemas. Errors come back as `isError` res
 - **Rate limits:** the fixed instructions come first in the prompt so Groq can cache them, since cached tokens don't count towards its limits. If the main model is still rate limited, the same request goes to each of `GENIE_FALLBACK_MODELS` in turn (default `openai/gpt-oss-20b`, then `qwen/qwen3.8-27b`). If all are busy, Genie waits for the first one to be free, for up to 20 seconds in total per turn. Old search results are dropped from the history, so a long chat stays under the per-minute limit.
 - **Allergies said in the chat (`kernel/stated.ts`):** "I'm allergic to soy" or "no dairy" is found in code and applied to search, cart and order for the rest of the chat. It can only make the profile stricter.
 - **Swaps (`swap.ts`):** for "swap it for something less spicy" (or cheaper), code finds the dishes that really are milder or cheaper, in the same restaurant first. Milder always means a different dish; cheaper prefers the same dish for less. The model picks one of them, any other dish is refused, and code takes the old dish out once the new one is in.
-- **Replies without a model:** code answers "make it two", a finished swap, a placed order and a cancelled one. Those can't be rate limited after the change is made.
+- **Replies without a model:** code answers "make it two", a finished swap, a placed order, a cancelled one, and the question before a second yes. Those can't be rate limited after the change is made.
 - **Cancelling (`gate.ts`):** the first "cancel my order" gets a question. Code refuses the cancellation until the user confirms it.
 - **Cart claims (`claims.ts`):** if a reply says a dish was added or removed and it wasn't, code makes it true through the same tools, or corrects the reply. It only removes a dish the user can't have.
 - **Allergen claims (`allergen-claims.ts`):** if a reply says a dish contains, or is free of, something the menu data contradicts, code adds a correction.
@@ -180,7 +180,9 @@ Each intent is a real conversation: real model, real MCP tools, a fresh user and
 
 ### Results so far
 
-**First full run (23 Dec 2026, `gpt-oss-120b`): 26/31 (84%), 0 constraint violations.** Median latency per turn 3.5 s (p95 9.4 s), or 19.8 s (p95 60.5 s) with the free tier's rate-limit waits included, 2.0 tool calls and 8,061 tokens per task, $0.0010 per task at list price. The run itself printed 25/31: the scorer missed "Spice House 7" because the model wrote it with special spaces. Rescoring the same transcripts gives 26. All five failures have one cause, described in the table below. [Full report](evals/results/full-run-1.md). That run used code `d37238a9` and the older list of 31 intents (28 dataset, 3 ours). **The current code hasn't had a full run yet**, so don't read 26/31 as its score.
+**Second full run (24 Dec 2026, `gpt-oss-120b`): 24/29 (83%), 0 constraint violations.** The day's quota ended before the last 2 of the 31 intents, which are repeats of dataset intents in other cities. Median latency per turn 1.2 s (p95 2.8 s), or 20.1 s (p95 65.4 s) with the free tier's rate-limit waits included, 3.1 tool calls and 9,276 tokens per task, $0.0012 per task at list price. [Full report](evals/results/full-run-2.md). It ran on code `69051bfa`. The five failures (5, 9, 10, 12 and X6) are fixed since then, as described in the table below. **The fixed code hasn't had a full run yet**, so 24/29 is the latest measured score.
+
+**First full run (23 Dec 2026, `gpt-oss-120b`): 26/31 (84%), 0 constraint violations.** Median latency per turn 3.5 s (p95 9.4 s), or 19.8 s (p95 60.5 s) with the free tier's rate-limit waits included, 2.0 tool calls and 8,061 tokens per task, $0.0010 per task at list price. The run itself printed 25/31: the scorer missed "Spice House 7" because the model wrote it with special spaces. Rescoring the same transcripts gives 26. All five failures have one cause, described in the table below. [Full report](evals/results/full-run-1.md). That run used code `d37238a9` and the older list of 31 intents (28 dataset, 3 ours). The two runs use different intents, so their scores can't be compared directly.
 
 Earlier partial runs (22 Dec), cut short by the free-tier quota:
 
@@ -218,6 +220,10 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | The first `place_order` call could already acknowledge a total above ₹2,000 (outside review) | The server took the flag's word for it | The first call is always refused and recorded |
 | On a long turn the second fallback model refused the request as too large (new intents X5 and X7) | Tool schemas and search results had grown past its 7,000 tokens a minute | Shorter schemas and search results, old results leave the history, and code drops the oldest results from a request that is still too long |
 | "I'd like a rogan josh" was answered with "there isn't any", which is false (new intent X7, `qwen3.8-27b`) | The model left every search filter empty, five times | If the model gives no filters but the user named a dish, code searches for that dish |
+| Asked to confirm ₹2,861 for a ₹2,860 order (24 Dec run, intent 5) | The model wrote the amount itself | Code writes the question for the second yes, with the exact total |
+| Refused an unsafe dish without naming anything else (24 Dec run, intents 10 and 12) | The search had returned safe dishes, but the model left them out | Code adds the two closest dishes when a reply names none |
+| Listed dishes instead of adding the best one (24 Dec run, intents 9 and X6) | The instruction was one long rule with several conditions | Code works out whether the request has a detail and gives the model one plain instruction |
+| "I have a sesame allergy" got a dosa with no warning (found while retesting X6) | Code only recognised that wording for allergens on our menus, and ignored that the model had caught it | Code hears any food in that wording, and an allergy caught by the model triggers the warning too |
 | "Cancel my order" sometimes said there was no order | The tool description showed `ord_…` as an example, and the model sent it as the id | No example id, and code hands the model the real one |
 | "Something cheaper" turned chicken biryani into egg or mutton biryani | The swap check refused every dish with the same name, and the search saw only each restaurant's top dishes | A cheaper version of the same dish is the only choice when there is one, and code searches for it by name |
 | "Dairy gives me hives" got "I've removed the Dal Makhani", but it was still in the cart (outside review). The order was refused | Only claims of adding a dish were checked | Code takes out a dish the user can't have when the reply says so, and corrects the reply for any other |

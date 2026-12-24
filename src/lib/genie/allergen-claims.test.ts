@@ -24,6 +24,8 @@ describe("what Genie says about allergens", () => {
     "Masala Dosa is dairy-free.",
     "Paneer Tikka Salad isn't dairy-free.",
     "Is Dal Makhani dairy-free?",
+    "**Schezwan Fried Rice** from Urban Point 120.\nIt's the closest match to egg fried rice that's safe for your egg allergy.",
+    "This is a dairy-free alternative to Dal Makhani.",
     "I avoided dairy. Sprouts Chaat and Dal Makhani are popular.",
     "Egg Fried Rice contains egg.",
     "I've added Masala Dosa. Shall I place the order?",

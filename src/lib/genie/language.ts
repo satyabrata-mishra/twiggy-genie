@@ -43,6 +43,13 @@ export function quantityOnly(text: string): number | null {
   return n >= 1 && n <= 20 ? n : null;
 }
 
+/** Written by code when an order needs a second yes. A model once asked for ₹2,861 when the total was ₹2,860. */
+export const SECOND_YES: Record<Language, (total: number, over: string) => string> = {
+  English: (t, o) => `The total is ₹${t}, above ${o === "₹2,000" ? o : `your ${o} budget`}. Do you still want me to place this order?`,
+  Hinglish: (t, o) => `Total ₹${t} hai, jo ${o === "₹2,000" ? o : `aapke ${o} budget`} se zyada hai. Phir bhi order kar doon?`,
+  Hindi: (t, o) => `कुल ₹${t} है, जो ${o === "₹2,000" ? o : `आपके ${o} बजट`} से ज़्यादा है। फिर भी ऑर्डर कर दूँ?`,
+};
+
 /** What the "Not yet" button sends, and the answer. Code writes it: a backup model answered a Hinglish chat in English. */
 export const NOT_YET = "No, don't order yet";
 export const NOT_ORDERED: Record<Language, string> = {
@@ -72,6 +79,10 @@ export function wantsAnything(text: string): boolean {
   const words = text.toLowerCase().replace(/’/g, "'").split(/[\s,.!?।]+/).filter(Boolean);
   return ANY_FOOD.test(text) && words.every((w) => NO_DETAIL.has(w));
 }
+
+const ASKS = /\?|^(?:which|what|where|who|how|does|do you|is|are|can|show|list|tell me|kya|kaun|kaunsi|kahan)\b|\b(?:options|menu|available|open now)\b|कौन|क्या/i;
+/** "Jain food, gluten free": food with a detail, so Genie adds the best match instead of listing dishes. */
+export const wantsBestMatch = (text: string) => !!text.trim() && !wantsAnything(text) && !ASKS.test(text.trim());
 
 export function replyLanguage(userMessages: string[]): Language {
   // A bare "yes" or "ok" says nothing, so fall back to the message before it.

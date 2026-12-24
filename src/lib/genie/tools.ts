@@ -8,7 +8,7 @@ import { compactForModel } from "./compact";
 import { dishesIn, type DishOption } from "./dishes";
 import { swapRefusal, type Swap } from "./swap";
 import { cancelNeedsYes, decidePlaceOrder, previewEvent, userTexts, type GateEvent } from "./gate";
-import { replyLanguage } from "./language";
+import { replyLanguage, wantsBestMatch } from "./language";
 
 /**
  * Genie talks to the SAME Twiggy MCP server that Claude Desktop uses — real MCP
@@ -19,7 +19,7 @@ import { replyLanguage } from "./language";
  * things in code: the order gate in front of place_order, and an automatic
  * preview_order after every cart change.
  */
-export type GenieTools = { tools: ToolSet; close: () => Promise<void>; calls: ToolCallLog[]; found: { now: DishOption[]; earlier: DishOption[] } };
+export type GenieTools = { tools: ToolSet; close: () => Promise<void>; calls: ToolCallLog[]; found: { now: DishOption[]; earlier: DishOption[]; /** What the last search offered, if it left out dishes for safety or nothing matched. */ closest?: DishOption[] } };
 export type ToolCallLog = { name: string; input: unknown; ok: boolean; code?: string; ms: number };
 
 /** Our errors are JSON; the SDK's own input-validation errors are plain text. */
@@ -81,6 +81,9 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
   const { tools: mcpTools } = await client.listTools();
   const calls: ToolCallLog[] = [];
   const now: DishOption[] = []; // dishes this turn's searches returned
+  // Worked out here: given the rule with all its ifs, the model listed dishes for "jain food, gluten free".
+  const bestMatch = !earlier.length && !swap && !events.some((e) => e.kind === "preview") && wantsBestMatch(userTexts(events).at(-1) ?? "");
+  const found: GenieTools["found"] = { now, earlier, closest: [] };
   let swapped = false; // the swap they asked for is done (this turn)
   let avoid: unknown[] = []; // allergens the model passed on this turn
   let unavailable: string | null = null; // the restaurant they named can't serve them (this turn)
@@ -104,7 +107,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
       description: t.description,
       inputSchema: jsonSchema(shortSchema(t.inputSchema as JSONSchema7, t.name)),
       // The model gets a compact view; the UI/trace keep the full structured result.
-      toModelOutput: ({ output }) => ({ type: "json", value: compactForModel(t.name, output, replyLanguage(userTexts(events))) as never }),
+      toModelOutput: ({ output }) => ({ type: "json", value: compactForModel(t.name, output, replyLanguage(userTexts(events)), bestMatch) as never }),
       execute: async (input) => {
         const args = { ...((input ?? {}) as Record<string, unknown>) };
         if (t.name === "add_to_cart") args.dish_id = cleanDishId(args.dish_id);
@@ -176,7 +179,11 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
           const old = { dish_id: swap.old.dish_id, mode: "set", quantity: 0 };
           if ((out as { items: { dish_id: string }[] }).items.some((i) => i.dish_id === old.dish_id)) out = await callMcp("add_to_cart", old);
         }
-        if (t.name === "search_restaurants") now.push(...dishesIn(out));
+        if (t.name === "search_restaurants") {
+          now.push(...dishesIn(out));
+          const o = out as { closest_options?: unknown; hidden_for_safety?: { count: number } };
+          found.closest = o.closest_options || o.hidden_for_safety?.count ? dishesIn(out) : [];
+        }
         if (t.name === "search_restaurants") unavailable ??= (out as { restaurant_unavailable?: { reason: string } }).restaurant_unavailable?.reason ?? null;
         if (t.name === "preview_order") {
           const ev = previewEvent(out);
@@ -198,7 +205,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
   return {
     tools,
     calls,
-    found: { now, earlier },
+    found,
     close: async () => {
       await client.close();
       await server.close();
