@@ -7,9 +7,9 @@ import { minutesLeft } from "@/lib/commerce/status";
 import type { Language } from "./language";
 
 type Obj = Record<string, unknown>;
-type Dish = { dish_id: string; name: string; price: number; spice_level: number; eta_minutes: number; rating: number; veg_type: string; allergens?: string[] };
+type Dish = { dish_id: string; name: string; price: number; spice_level: number; eta_minutes: number; rating: number; veg_type: string; over_budget?: boolean; allergens?: string[] };
 
-const dish = (d: Dish) => ({ id: d.dish_id, name: d.name, price: d.price, spice: d.spice_level, eta: d.eta_minutes, rating: d.rating, type: d.veg_type, ...(d.allergens?.length ? { contains: d.allergens.join(", ").replaceAll("_", " ") } : {}) });
+const dish = (d: Dish) => ({ id: d.dish_id, name: d.name, price: d.price, spice: d.spice_level, eta: d.eta_minutes, rating: d.rating, type: d.veg_type, ...(d.over_budget ? { over_budget: true } : {}), ...(d.allergens?.length ? { contains: d.allergens.join(", ").replaceAll("_", " ") } : {}) });
 
 /** "Healthy favourites in Mumbai, cooked fresh." says nothing the other fields don't. */
 const about = (text: unknown) => (/^[\w ]+ favourites in \w+, cooked fresh\.$/.test(String(text ?? "")) ? {} : { about_untrusted: text });

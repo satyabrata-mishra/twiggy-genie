@@ -22,6 +22,7 @@ const dishOut = z.object({
   dish_id: z.string(),
   name: z.string(),
   price: z.number().describe("Rupees"),
+  over_budget: z.boolean().describe("This dish alone costs more than the user's budget per order. Tell the user before offering it"),
   veg_type: z.enum(["veg", "egg", "nonveg"]),
   jain_friendly: z.boolean(),
   spice_level: z.number().describe("1 (mild) to 5 (very spicy)"),

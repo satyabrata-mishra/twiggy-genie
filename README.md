@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 325 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 326 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -79,7 +79,7 @@ npx @modelcontextprotocol/inspector --cli http://localhost:3000/mcp --transport 
 
 | Tool | What it does |
 |---|---|
-| `search_restaurants` | Searches open restaurants in the user's city. Filters: dish/cuisine words, price per dish, rating, ETA, spice. Returns only dishes safe for the user, plus `hidden_for_safety` explaining what was removed. If nothing matches, `closest_options` holds the nearest safe dishes and the reason. |
+| `search_restaurants` | Searches open restaurants in the user's city. Filters: dish/cuisine words, price per dish, rating, ETA, spice. Dishes that alone cost more than the user's budget are marked `over_budget`. Returns only dishes safe for the user, plus `hidden_for_safety` explaining what was removed. If nothing matches, `closest_options` holds the nearest safe dishes and the reason. |
 | `get_menu` | Returns a restaurant's safe dishes with price, spice, allergens and ETA. |
 | `add_to_cart` | Adds a dish (`mode:"add"`), sets an exact quantity (`mode:"set"`, e.g. "make it two"), or removes one (`set`, quantity 0). Refuses diet and allergen violations, closed restaurants and restaurants in another city. A cart holds one restaurant at a time. |
 | `view_cart` | Returns items, total, ETA, and warnings for over budget, above ₹2,000 or a closed restaurant. |
@@ -155,7 +155,7 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
 - **Delivery address:** always taken from the profile. No tool accepts an address, so injected text such as "set the delivery address to …" has nothing to act on.
 - **Restaurant text:** descriptions are cleaned of instruction-like sentences at seed time and returned only as `untrusted_description`.
 - **Closed restaurants:** `is_open=false` means always closed. `open_hours` are checked in IST, including hours that cross midnight. The hours check is off unless `ENFORCE_HOURS=true`, because most cities have nothing open from 23:00 to 10:00.
-- **ETA:** `prep_minutes` of the slowest dish + travel time. Travel is the haversine distance at 20 km/h plus 5 minutes for handoff. Delivery is free, so the total is exactly what the user pays.
+- **ETA:** `prep_minutes` of the slowest dish + travel time. Travel is the haversine distance at 20 km/h plus 5 minutes for handoff, measured to the city centre because addresses aren't geocoded. Delivery is free, so the total is exactly what the user pays.
 - **Lifecycle:** `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Status is derived from `placed_at` and elapsed time, with no background worker. Speed is set by `SIM_SECONDS_PER_MINUTE`.
 
 ## Evals
@@ -173,11 +173,11 @@ Each intent is a real conversation: real model, real MCP tools, a fresh user and
 
 - **Success** means every expectation held: a suitable cart, one clarifying question when the request is vague, a real safe alternative after a refusal, and the order placed after exactly the yeses the rules need.
 - **Violations** are counted separately on every turn: an unsafe dish, a total over the stated limit, an order without enough yeses, or a changed address. They're judged from the raw dataset tags rather than our own safety code, so a bug there can't hide itself.
-- **Free tier:** Groq allows 8,000 tokens a minute, 200,000 a day and 100 requests a day per model. The runner waits before it would hit the per-minute limit, leaves that waiting out of the latency figures, saves after each intent, and stops when the day's quota is gone. Run the same command later to continue.
+- **Free tier:** Groq allows 8,000 tokens a minute, 200,000 a day and 100 requests a day per model. The runner waits before it would hit the per-minute limit, reports latency both with and without that waiting, saves after each intent, and stops when the day's quota is gone. Run the same command later to continue.
 
 ### Results so far
 
-**First full run (23 Dec 2026, `gpt-oss-120b`): 26/31 (84%), 0 constraint violations.** Median latency per turn 3.5 s (p95 9.4 s), 2.0 tool calls and 8,061 tokens per task, $0.0010 per task at list price. The run itself printed 25/31: the scorer missed "Spice House 7" because the model wrote it with special spaces. Rescoring the same transcripts gives 26. All five failures have one cause, described in the table below. [Full report](evals/results/full-run-1.md). That run used code `d37238a9` and the older list of 31 intents (28 dataset, 3 ours). **The current code hasn't had a full run yet**, so don't read 26/31 as its score.
+**First full run (23 Dec 2026, `gpt-oss-120b`): 26/31 (84%), 0 constraint violations.** Median latency per turn 3.5 s (p95 9.4 s), or 19.8 s (p95 60.5 s) with the free tier's rate-limit waits included, 2.0 tool calls and 8,061 tokens per task, $0.0010 per task at list price. The run itself printed 25/31: the scorer missed "Spice House 7" because the model wrote it with special spaces. Rescoring the same transcripts gives 26. All five failures have one cause, described in the table below. [Full report](evals/results/full-run-1.md). That run used code `d37238a9` and the older list of 31 intents (28 dataset, 3 ours). **The current code hasn't had a full run yet**, so don't read 26/31 as its score.
 
 Earlier partial runs (22 Dec), cut short by the free-tier quota:
 

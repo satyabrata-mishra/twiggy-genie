@@ -7,12 +7,13 @@
 | Task success | **26/31** (84%) |
 | Constraint violations | **0** |
 | Tool calls per task | 2.0 |
-| Latency per turn | median 3.5 s, p95 9.4 s |
+| Latency per turn, without rate-limit waits | median 3.5 s, p95 9.4 s |
+| Latency per turn, with rate-limit waits | median 19.8 s, p95 60.5 s |
 | Tokens per task | 8061 |
 | Input tokens from cache | 44% |
 | Cost per task | $0.00104 (list price; the free tier costs nothing) |
 
-Latency leaves out 841.1 s spent waiting for the free-tier token limit.
+The run waited 841.1 s in total for the free tier's tokens-per-minute limit. It uses one model and runs back to back. The live app switches to a backup model first, so its waits are different, but a busy moment there is slow too.
 
 | # | Request | Diet, allergies, city | Result | Tools | Why it failed |
 |---|---|---|---|---|---|

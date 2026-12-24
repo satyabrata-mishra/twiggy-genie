@@ -188,6 +188,14 @@ describe("get_menu", () => {
   });
 });
 
+it("flags dishes that alone cost more than the budget, without hiding them", async () => {
+  const a = await actor({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 200 });
+  const { restaurants } = await searchRestaurants(a, { limit: 25 }, NOON);
+  const found = [...restaurants.flatMap((r) => r.top_dishes), ...(await getMenu(a, "R001", {}, NOON)).dishes];
+  expect(new Set(found.map((d) => d.over_budget)).size).toBe(2);
+  for (const d of found) expect(d.over_budget).toBe(d.price > 200);
+});
+
 describe("add_to_cart guardrails (in code)", () => {
   it("refuses allergen and diet violations even if the dish id is passed directly", async () => {
     const a = await actor({ diet: "veg", allergens: ["peanut"], city: "Bengaluru" });

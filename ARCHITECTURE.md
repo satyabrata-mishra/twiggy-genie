@@ -137,4 +137,7 @@ erDiagram
 - Rate limits don't cover `/mcp` itself, only the ways to get a token. The per-address limits trust the address header that Vercel sets.
 - Chat allergies are found with patterns. Unusual wording can slip through, which is why the profile is the place for a real allergy.
 - The menu data covers seven allergens. For any other, Genie can only match the dish name and say that it can't be sure.
+- The address isn't geocoded. Distance and ETA are measured to the city centre, so they are the same for every address in a city.
+- MCP clients need a bearer token. There is no OAuth sign-in, so a client that only supports OAuth can't connect directly; `mcp-remote` covers Claude Desktop and Cursor.
+- The free model quota is shared by everyone using the live app. When all three models are busy, Genie waits up to 20 seconds and then says so.
 - Payments, group orders and an admin view were left out to keep the ordering path solid.

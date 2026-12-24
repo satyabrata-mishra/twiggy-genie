@@ -160,6 +160,8 @@ export type DishView = {
   dish_id: string;
   name: string;
   price: number;
+  /** One of this dish already costs more than the user's budget for a whole order. */
+  over_budget: boolean;
   veg_type: "veg" | "egg" | "nonveg";
   jain_friendly: boolean;
   spice_level: number;
@@ -175,6 +177,7 @@ export function dishView(actor: Actor, d: Dish, travel: number): DishView {
     dish_id: d.id,
     name: d.name,
     price: d.price,
+    over_budget: d.price > actor.profile.budget,
     veg_type: d.vegType,
     jain_friendly: d.jainFriendly,
     spice_level: d.spiceLevel,
