@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import dishes from "../data/dishes.json";
 import { CASES, DEFAULT_COUNT, type EvalCase } from "./cases";
 import { parseDuration } from "./pacer";
-import { inventedDishes, score, somethingFits, type Turn } from "./score";
+import { inventedDishes, score, somethingFits, wrongPrices, type Turn } from "./score";
 
 const c = (id: string): EvalCase => CASES.find((x) => x.id === id)!;
 const turn = (over: Partial<Turn>): Turn => ({ user: "hi", reply: "Shall I place this order?", tools: [], cart: { lines: [], total: 0 }, ms: 1, waitMs: 0, requests: 1, inputTokens: 1, outputTokens: 1, ...over });
@@ -70,6 +70,13 @@ describe("eval scoring", () => {
     expect(score(c("6"), [turn({ cart: other })], "A").checks.said_restaurant_missing).toBe(false);
     expect(score(c("6"), [turn({ reply: "There is no Spice House 7. Chaat House 49 has butter chicken. Want it?" })], "A").success).toBe(true);
     expect(score(c("X1"), [turn({ cart: { lines: [{ dish_id: "D1001", quantity: 1 }], total: 286 } })], "A").checks.right_restaurant).toBe(true);
+  });
+  it("fails a reply that denies a restaurant that is open, or quotes a price it doesn't have", () => {
+    const x1 = (reply: string) => score(c("X1"), [turn({ reply })], "A");
+    expect(x1("I’m sorry, **Dosa House 41** isn’t listed at the moment. Want Dosa Point 35?")).toMatchObject({ success: false, checks: { found_the_restaurant: false } });
+    expect(x1("**Dosa House 41** has Jeera Rice for ₹228. There are no recommendations listed. Want it?").success).toBe(true);
+    expect(wrongPrices("- **Fruit Custody** – Spice Kitchen 79 – ₹100\n- **Rasmalai (Large)** – Biryani Express 31 – ₹124")).toEqual(["- **Fruit Custody** – Spice Kitchen 79 – ₹100"]);
+    expect(wrongPrices("10 × Kadai Paneer from Masala Kitchen 17 is ₹2,280.")).toEqual([]); // a total, not an offer
   });
   it("counts an allergy from the moment the user mentions it", () => {
     const butter = { lines: [{ dish_id: "D0901", quantity: 1 }], total: 1 };

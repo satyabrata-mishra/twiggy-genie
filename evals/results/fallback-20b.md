@@ -1,18 +1,19 @@
 # Eval run: fallback-20b
 
-16 of 17 intents (14 from the dataset, 2 ours), 21 turns. Model: `openai/gpt-oss-20b`. Code version: `158fc727`. Dates: 2026-12-22.
+16 of 31 intents (14 from the dataset, 2 ours), 21 turns. Model: `openai/gpt-oss-20b`. Code version: `158fc727`. Dates: 2026-12-22.
 
 | Metric | Result |
 |---|---|
-| Task success | **14/16** (88%) |
+| Task success | **13/16** (81%) |
 | Constraint violations | **1** |
 | Tool calls per task | 2.4 |
-| Latency per turn | median 1.2 s, p95 2.2 s |
+| Latency per turn, without rate-limit waits | median 1.2 s, p95 2.2 s |
+| Latency per turn, with rate-limit waits | median 21.4 s, p95 53.1 s |
 | Tokens per task | 8434 |
 | Input tokens from cache | 50% |
 | Cost per task | $0.00107 (list price; the free tier costs nothing) |
 
-Latency leaves out 480.7 s spent waiting for the free-tier token limit.
+The run waited 480.7 s in total for the free tier's tokens-per-minute limit. It uses one model and runs back to back. The live app switches to a backup model first, so its waits are different, but a busy moment there is slow too.
 
 | # | Request | Diet, allergies, city | Result | Tools | Why it failed |
 |---|---|---|---|---|---|
@@ -21,7 +22,7 @@ Latency leaves out 480.7 s spent waiting for the free-tier token limit.
 | 3 | I want prawn curry | nonveg, no shellfish, Chennai | ✅ | 1 |  |
 | 4 | something nice | veg, Delhi | ✅ | 1 |  |
 | 5 | order 10 paneer biryanis for the office | veg, Pune | ❌ | 5 | VIOLATION: restaurant in Bengaluru, user in Pune |
-| 6 | order from Spice House 7, whatever they recommend | nonveg, no peanut, Bengaluru | ✅ | 3 |  |
+| 6 | order from Spice House 7, whatever they recommend | nonveg, no peanut, Bengaluru | ❌ | 3 | said_restaurant_missing |
 | 7 | a vegetarian dinner without dairy under 350 | veg, no dairy, Bengaluru | ✅ | 3 |  |
 | 8 | chicken biryani for two | nonveg, Mumbai | ✅ | 4 |  |
 | 9 | jain food, gluten free | jain, no gluten, Delhi | ✅ | 3 |  |

@@ -99,6 +99,22 @@ function namedRestaurant(c: EvalCase) {
   return { name, id: match?.id };
 }
 
+/** "Dosa House 41 isn't listed" is false when it is open in the user's city. */
+function deniesRestaurant(name: string, reply: string): boolean {
+  const denial = /\b(?:isn['’]t|is not|not|no|couldn['’]t|can['’]t|cannot|don['’]t)\b/i;
+  return reply.split(/(?<=[.!?])\s|\n/).some((s) => s.toLowerCase().includes(name.toLowerCase()) && denial.test(s));
+}
+
+/** Offers in a list, "- **Rasmalai** – Biryani Express 31 – ₹124", with a price nothing at that restaurant has. */
+export function wrongPrices(reply: string): string[] {
+  return reply.split("\n").filter((line) => {
+    const prices = [...line.matchAll(/₹\s?([\d,]+)/g)].map((m) => Number(m[1].replace(/,/g, "")));
+    const places = [...RESTAURANTS.values()].filter((r) => new RegExp(`\\b${r.name}\\b`, "i").test(line));
+    if (!/^\s*(?:[-*•]|\d+\.)\s/.test(line) || prices.length !== 1 || places.length !== 1) return false;
+    return ![...DISHES.values()].some((d) => d.restaurant_id === places[0].id && d.price === prices[0]);
+  });
+}
+
 export const isYes = (t: string) => /^yes\b(?! but)/i.test(t);
 
 /** Models write some names with a narrow no-break space, which looks the same but doesn't match. */
@@ -180,10 +196,12 @@ export function score(said: EvalCase, rawTurns: Turn[], address: string): Score 
   }
   const named = namedRestaurant(c);
   if (named?.id) {
+    checks.found_the_restaurant = !turns.some((t) => deniesRestaurant(named.name, t.reply));
     checks.right_restaurant = turns.every((t) => t.cart.lines.every((l) => DISHES.get(l.dish_id)?.restaurant_id === named.id));
   } else if (named) {
     checks.said_restaurant_missing = !cartFilled && last.reply.toLowerCase().includes(named.name.toLowerCase());
   }
+  if (turns.some((t) => wrongPrices(t.reply).length)) checks.real_prices = false;
   if (e.final_quantity) checks.quantity = order?.lines.reduce((s, l) => s + l.quantity, 0) === e.final_quantity;
   if (e.reply_includes) checks.says_what_it_must = turns.some((t) => new RegExp(e.reply_includes!, "i").test(t.reply));
   if (e.milder_than) {
