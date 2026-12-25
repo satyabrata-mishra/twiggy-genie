@@ -13,6 +13,7 @@ type Catalogue = {
 };
 const g = globalThis as unknown as { __twiggyCatalogue?: Promise<Catalogue>; __twiggyCatalogueAt?: number };
 const CATALOGUE_TTL_MS = 60_000;
+const RETRY_MS = 5_000; // after a failed reread
 
 export function loadCatalogue(): Promise<Catalogue> {
   if (!g.__twiggyCatalogue || Date.now() - (g.__twiggyCatalogueAt ?? 0) > CATALOGUE_TTL_MS) {
@@ -33,6 +34,7 @@ export function loadCatalogue(): Promise<Catalogue> {
         dishesByRestaurant: byR,
       };
     })().catch((e) => {
+      g.__twiggyCatalogueAt = Date.now() - CATALOGUE_TTL_MS + RETRY_MS;
       g.__twiggyCatalogue = old; // a database hiccup shouldn't empty the menus
       if (old) return old;
       throw e;

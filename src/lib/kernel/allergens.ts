@@ -104,6 +104,26 @@ export function normalizeAllergens(input: readonly string[] | undefined | null):
 }
 
 export const isCanonical = (a: string): a is Allergen => (CANONICAL_ALLERGENS as readonly string[]).includes(a);
+/** What a food can be made into. "Peanut oil" and "egg yolk" say no more than "peanut" and "egg". */
+const FORMS = new Set("oil sauce butter powder milk cream cheese curd yogurt flour paste protein lecithin yolk white seed bean chunk based in of my whole roasted fresh cow buffalo".split(" "));
+/** "Peanut butter" and "coconut milk" have no dairy in them. */
+const PLANT = new Set("peanut groundnut nut almond cashew soy soya coconut oat rice cocoa shea".split(" "));
+const DAIRY_SHAPED = new Set("milk butter cream cheese curd yogurt yoghurt".split(" "));
+
+/** "Soy sauce" → soy. Words that aren't a known food or form stay too, so the user hears they can't be checked. */
+function insidePhrase(phrase: string): string[] {
+  const words = phrase.split(" ").map((w) => w.replace(/(?<=\w{2})s$/, ""));
+  const out: string[] = [];
+  let rest = false;
+  words.forEach((w, i) => {
+    if (DAIRY_SHAPED.has(w) && PLANT.has(words[i - 1])) return;
+    const known = normalizeAllergens([w]);
+    out.push(...known);
+    if (!known.length && !FORMS.has(w)) rest = true;
+  });
+  return out.length && !rest ? out : [...out, phrase.replace(/(?<=\w{3})s$/, "")];
+}
+
 const NONE = new Set(["", "none", "no", "nil", "na", "n/a", "nothing", "null", "-", "no allergy", "no allergies"]);
 
 /**
@@ -123,11 +143,10 @@ export function profileAllergens(input: readonly string[] | undefined | null): s
     if (!word) continue;
     const known = normalizeAllergens([word]);
     const single = known.length ? known : normalizeAllergens([word.replace(/s$/, "")]);
-    single.forEach((a) => out.add(a));
-    if (!single.length) out.add(word.replace(/(?<=\w{3})s$/, ""));
+    (single.length ? single : insidePhrase(word)).forEach((a) => out.add(a));
     if (word === "seafood") out.add("fish"); // our shellfish tag doesn't cover fish
   }
-  return [...out].slice(0, 20);
+  return [...out].slice(0, 40);
 }
 
 /** Allergies the menu data has no tag for. Dishes are only checked by name, which proves little. */

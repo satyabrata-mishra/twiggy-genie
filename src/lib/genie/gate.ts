@@ -45,12 +45,18 @@ const YES =
  * Genie asks again, which costs the user one tap.
  */
 const YES_WORDS = new Set(
-  ("yes yeah yea yep yup y sure ok okay k confirm confirmed go ahead for it place the this that that's my order do please proceed sounds looks good great perfect correct right fine is all " +
-    "over budget amount total i am i'm im want to now thanks thank you genie absolutely definitely of course send book still done continue and " +
+  ("yes yeah yea yep yup y sure ok okay k confirm confirmed go ahead for it place the this that that's my order do please proceed sounds looks good great perfect correct right fine is " +
+    "over budget amount total i am i'm im want to now thanks thank you genie absolutely definitely of course send book done continue and " +
     "haan han haa ha ji theek thik hai h chalo kar karo kardo do de dijiye bilkul bhai yaar mangwa mangao bhej").split(" "),
 );
+/**
+ * Questions made only of those words, since speech-to-text often leaves out the "?": "is that right",
+ * "am I over budget", "do I confirm". "That's right" and "₹300 is fine" say it the other way round.
+ */
+const ASKS = /(?<!\b(?:that|this|it|total|amount|budget|order) |₹ )\bis\b|(?<!\bi )\bam\b|\bdo i\b|\bover (?:the |my )?budget\b(?! is (?:fine|ok|okay|good|right)\b)/;
+const normal = (t: string) => t.toLowerCase().replace(/[’‘]/g, "'").replace(/₹\s?\d[\d,]*/g, "₹").replace(/[\s,.!–—-]+/g, " ").replace(/\b(?:that's all|all (?:good|right|set))\b/g, "ok").trim();
 const onlyYesWords = (t: string) =>
-  t.toLowerCase().replace(/[’‘]/g, "'").replace(/₹\s?\d[\d,]*/g, " ").split(/[\s,.!–—-]+/).filter(Boolean).every((w) => YES_WORDS.has(w));
+  !ASKS.test(normal(t)) && normal(t).replaceAll("₹", " ").split(/[\s,.!–—-]+/).filter(Boolean).every((w) => YES_WORDS.has(w));
 
 /** Speech-to-text may write Hindi in Devanagari. (\b doesn't work there, so match whole words.) */
 const HINDI_YES = /^(हाँ|हां|हा|जी|जी हाँ|जी हां|हाँ जी|हां जी|ठीक है|बिल्कुल|कर दो|ऑर्डर कर दो)$/;
@@ -136,6 +142,8 @@ export function decidePlaceOrder(events: GateEvent[]): GateDecision {
 
 type Part = { type: string; text?: string; toolName?: string; state?: string; output?: unknown };
 
+const toolOf = (p: Part) => (p.type === "dynamic-tool" ? p.toolName : p.type.startsWith("tool-") ? p.type.slice(5) : undefined);
+
 /** Rebuild the gate's event log (user turns + previews) from the chat history. */
 export function gateEventsFromUIMessages(messages: UIMessage[]): GateEvent[] {
   const events: GateEvent[] = [];
@@ -147,7 +155,7 @@ export function gateEventsFromUIMessages(messages: UIMessage[]): GateEvent[] {
       continue;
     }
     for (const p of parts) {
-      const name = p.type === "dynamic-tool" ? p.toolName : p.type.startsWith("tool-") ? p.type.slice(5) : undefined;
+      const name = toolOf(p);
       if (p.state !== "output-available") continue;
       if (name === "cancel_order" && (p.output as { error?: { code?: string } })?.error?.code === "CANCEL_NEEDS_YES") events.push({ kind: "cancel_asked" });
       // Previews arrive from preview_order, or attached to a cart change.
@@ -161,6 +169,8 @@ export function gateEventsFromUIMessages(messages: UIMessage[]): GateEvent[] {
 
 const CANCELS = /\bcancel|रद्द|कैंसिल|कैंसल/i;
 const KEEP = /[?]|\b(?:no|not|don'?t|dont|never|wait|keep|nahi|nahin|mat|ruko)\b|नहीं|मत|रुको/i;
+/** "Don't cancel my order" and "can I cancel?" aren't requests to cancel. */
+const wantsCancel = (text: string) => CANCELS.test(text) && !KEEP.test(text);
 /**
  * Cancelling can't be undone, so it takes a request and then a yes. Anything unclear is refused, and
  * Genie asks. That refusal is remembered (cancel_asked), so the next yes works in any wording or language.
@@ -169,8 +179,8 @@ export function cancelNeedsYes(events: GateEvent[]): boolean {
   const users = events.flatMap((e, i) => (e.kind === "user" ? [{ text: e.text.replace(/[’‘]/g, "'"), i }] : []));
   const [before, last] = [users.at(-2), users.at(-1)];
   if (!before || !last) return true;
-  const asked = CANCELS.test(before.text) || events.slice(before.i, last.i).some((e) => e.kind === "cancel_asked");
-  const agrees = isAffirmative(last.text) || (CANCELS.test(last.text) && !KEEP.test(last.text));
+  const asked = wantsCancel(before.text) || events.slice(before.i, last.i).some((e) => e.kind === "cancel_asked");
+  const agrees = isAffirmative(last.text) || wantsCancel(last.text);
   return !(asked && agrees);
 }
 
@@ -182,6 +192,6 @@ export function avoidedSoFar(messages: UIMessage[]): string[] {
 
 /** "Under ₹300" was about the order it was said for, not the next one. */
 export function sinceLastOrder(messages: UIMessage[]): UIMessage[] {
-  const placed = messages.findLastIndex((m) => (m.parts as Part[]).some((p) => p.type === "dynamic-tool" && p.toolName === "place_order" && !!(p.output as { order_id?: string } | undefined)?.order_id));
+  const placed = messages.findLastIndex((m) => (m.parts as Part[]).some((p) => toolOf(p) === "place_order" && !!(p.output as { order_id?: string } | undefined)?.order_id));
   return messages.slice(placed + 1);
 }

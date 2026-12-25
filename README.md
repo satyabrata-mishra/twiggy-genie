@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 484 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 518 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -226,6 +226,8 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | Refused an unsafe dish without naming anything else (24 Dec run, intents 10 and 12) | The search had returned safe dishes, but the model left them out | Code adds the two closest dishes when a reply names none |
 | Listed dishes instead of adding the best one (24 Dec run, intents 9 and X6) | The instruction was one long rule with several conditions | Code works out whether the request has a detail and gives the model one plain instruction |
 | "Ok, does this have peanuts?" counted as a yes and could place the order (outside review) | The gate looked for a yes at the start and a list of words that cancel it | A yes may contain only known yes words, and code adds a new order summary when Genie asks again |
+| An allergy to "soy sauce" still showed soy dishes (outside review) | Only single foods were matched to the menu's allergens | Foods inside a phrase count too: "soy sauce" is soy, "egg yolk" is egg |
+| "Don't cancel my order", then "yes", could cancel it (outside review) | Any message with "cancel" counted as a request | A message that says no or asks a question isn't a request |
 | "Vegan food please" could bring dairy (outside review) | The menu has no vegan tag, and code only heard "I'm vegan" | Vegan means veg without dairy and egg, in the chat, the profile and search |
 | "I have a sesame allergy" got a dosa with no warning (found while retesting X6) | Code only recognised that wording for allergens on our menus, and ignored that the model had caught it | Code hears any food in that wording, and an allergy caught by the model triggers the warning too |
 | "Cancel my order" sometimes said there was no order | The tool description showed `ord_…` as an example, and the model sent it as the id | No example id, and code hands the model the real one |

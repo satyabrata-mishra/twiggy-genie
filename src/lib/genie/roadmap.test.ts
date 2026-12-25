@@ -5,9 +5,10 @@ import { getDb } from "@/lib/db";
 import { restaurants } from "@/lib/db/schema";
 import { createEvalUser, issueToken, listApiTokens, resolveToken, revokeApiToken, updateProfile } from "@/lib/auth/users";
 import { profileInputSchema } from "@/lib/auth/profile";
-import { addToCart, getRestaurant, searchRestaurants, viewCart, withStatedBudget } from "@/lib/commerce";
-import { statedBudget, statedRules } from "@/lib/kernel";
+import { addToCart, avoiding, getRestaurant, placeOrder, previewOrder, searchRestaurants, viewCart, withStatedBudget } from "@/lib/commerce";
+import { profileAllergens, statedBudget, statedRules } from "@/lib/kernel";
 import { settleReply } from "./claims";
+import { loadCatalogue } from "@/lib/commerce/catalogue";
 import { cancelNeedsYes, decidePlaceOrder, gateEventsFromUIMessages, isAffirmative, sinceLastOrder, type GateEvent } from "./gate";
 import { connectGenieTools } from "./tools";
 
@@ -25,11 +26,11 @@ const user = (text: string): GateEvent => ({ kind: "user", text });
 const preview: GateEvent = { kind: "preview", confirmationId: "c", total: 300, highValue: false, overBudget: false, signature: "s" };
 
 describe("only a clear yes is a yes", () => {
-  it.each(["Ok, does this have peanuts?", "Sure, what is the ETA?", "Yes, check dairy", "Haan, isme peanuts hain kya?", "yes?", "ok 2", "yes, to my office", "ok is it spicy", "yes and a lassi", "sure, extra spicy"])("no: %s", (t) => {
+  it.each(["Ok, does this have peanuts?", "Sure, what is the ETA?", "Yes, check dairy", "Haan, isme peanuts hain kya?", "yes?", "ok 2", "yes, to my office", "ok is it spicy", "yes and a lassi", "Ok, is it still good", "Yes, is that right", "Yes, send all", "ok am i over budget", "ok that is over budget", "ok do i confirm", "ok is the order right", "sure, extra spicy"])("no: %s", (t) => {
     expect(isAffirmative(t)).toBe(false);
     expect(decidePlaceOrder([preview, user(t)]).allowed).toBe(false);
   });
-  it.each(["Yes, continue", "Yes, ₹2401 is right", "Yes, ₹1,440 over budget is fine", "ok, go ahead and place the order", "yes please, thank you!", "haan ji, order kar do", "Yes, that's right", "Yup, looks good"])("yes: %s", (t) => expect(isAffirmative(t)).toBe(true));
+  it.each(["Yes, continue", "Yes, ₹2401 is right", "Yes, ₹1,440 over budget is fine", "ok, go ahead and place the order", "yes please, thank you!", "haan ji, order kar do", "Yes, that's right", "yes that is right", "yes, that's all", "ok all good", "yes, I am sure", "sure, the total is fine", "ok over budget is ok", "Yup, looks good"])("yes: %s", (t) => expect(isAffirmative(t)).toBe(true));
 });
 
 it("puts a summary behind 'shall I place the order?', so one yes after a question is enough", async () => {
@@ -59,6 +60,10 @@ describe("cancelling takes a request and then a clear yes", () => {
     [[user("get rid of my order"), asked, user("yes")], false], // remembered from the refusal
     [[user("get rid of my order"), asked, user("hmm"), user("yes")], true],
     [[user("cancel my order"), user("yes, cancel it")], false],
+    [[user("Don't cancel my order"), user("Yes")], true],
+    [[user("can I cancel?"), user("ok")], true],
+    [[user("don't cancel my order"), user("yes, cancel it")], true],
+    [[user("mera order cancel kar do"), user("haan")], false],
   ] as [GateEvent[], boolean][])("%#", (events, needs) => expect(cancelNeedsYes(events)).toBe(needs));
 
   it("remembers the refusal in the chat history, and that yes never places an order", async () => {
@@ -106,8 +111,35 @@ describe("a budget said in the chat", () => {
     const m = (role: string, parts: object[]) => ({ id: "x", role, parts });
     const chat = [m("user", [{ type: "text", text: "under 300" }]), m("assistant", [{ type: "dynamic-tool", toolName: "place_order", state: "output-available", output: { order_id: "ord_1" } }]), m("user", [{ type: "text", text: "now a biryani" }])];
     expect(sinceLastOrder(chat as never)).toEqual([chat[2]]);
+    const typed = chat.map((c) => ({ ...c, parts: c.parts.map((p) => ("toolName" in p ? { ...p, type: "tool-place_order" } : p)) }));
+    expect(sinceLastOrder(typed as never)).toHaveLength(1);
     expect(sinceLastOrder(chat.slice(0, 1) as never)).toHaveLength(1);
   });
+});
+
+describe("an allergy given as a product", () => {
+  it.each([
+    ["soy sauce", ["soy"]], ["peanut oil", ["peanut"]], ["Peanut butter", ["peanut"]], ["egg yolks", ["egg"]], ["wheat flour", ["gluten"]], ["cow milk", ["dairy"]],
+    ["almond milk", ["tree_nut"]], ["butter", ["dairy"]], ["tree nuts", ["tree_nut"]], ["coconut milk", ["coconut milk"]], ["fish sauce", ["fish sauce"]], ["sesame seeds", ["sesame seed"]],
+    ["milk chocolate", ["dairy", "milk chocolate"]], ["peanut kiwi", ["peanut", "peanut kiwi"]],
+  ])("%s", (said, want) => expect(profileAllergens([said])).toEqual(want));
+  it("keeps soy dishes away from someone who said soy sauce", async () => {
+    expect(statedRules(["I'm allergic to soy sauce"]).avoid).toEqual(["soy"]);
+    const soy = new Set((raw as { id: string; allergens: string[] }[]).filter((d) => d.allergens.includes("soy")).map((d) => d.id));
+    const dishes = async (allergens: string[]) => (await searchRestaurants(await newActor({ allergens }), { query: "chinese" })).restaurants.flatMap((r) => r.top_dishes.map((d) => d.dish_id));
+    expect((await dishes([])).some((id) => soy.has(id))).toBe(true);
+    expect((await dishes(["soy sauce"])).some((id) => soy.has(id))).toBe(false);
+  });
+});
+
+it("an allergy sent with preview_order blocks a dish added before it was mentioned", async () => {
+  const actor = await newActor();
+  const dish = (raw as { id: string; allergens: string[]; restaurant_id: string }[]).filter((d) => d.allergens.includes("dairy"));
+  const mine = (await searchRestaurants(actor, { query: "paneer" })).restaurants[0].top_dishes.find((d) => dish.some((x) => x.id === d.dish_id))!;
+  await addToCart(actor, { dish_id: mine.dish_id });
+  await expect(previewOrder(avoiding(actor, ["dairy"]))).rejects.toThrow();
+  const { confirmation_id } = await previewOrder(actor);
+  await expect(placeOrder(avoiding(actor, ["dairy"]), { confirmation_id })).rejects.toThrow();
 });
 
 it("keeps the address when a profile update leaves it out, unless the city changed", async () => {
@@ -127,6 +159,31 @@ it("lists and revokes only the user's own API tokens", async () => {
   expect(await resolveToken(extra, "api")).not.toBeNull();
   expect(await revokeApiToken(a.userId, id)).toBe(true);
   expect(await resolveToken(extra, "api")).toBeNull();
+});
+
+it("keeps the menu when a refresh fails, and tries again within seconds", async () => {
+  const db = await getDb();
+  await loadCatalogue();
+  const real = db.select.bind(db);
+  let t = Date.now() + 200_000;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => t);
+  const select = vi.spyOn(db, "select").mockImplementation((() => { throw new Error("database down"); }) as never);
+  try {
+    expect((await loadCatalogue()).restaurants.size).toBe(120);
+    const tries = select.mock.calls.length;
+    expect(tries).toBeGreaterThan(0);
+    t += 1_000;
+    await loadCatalogue();
+    expect(select).toHaveBeenCalledTimes(tries);
+    select.mockImplementation(real as never);
+    t += 5_000;
+    await loadCatalogue();
+    expect(select.mock.calls.length).toBeGreaterThan(tries);
+  } finally {
+    select.mockRestore();
+    clock.mockRestore();
+    (globalThis as { __twiggyCatalogueAt?: number }).__twiggyCatalogueAt = Date.now();
+  }
 });
 
 it("notices within a minute that a restaurant closed in the database", async () => {

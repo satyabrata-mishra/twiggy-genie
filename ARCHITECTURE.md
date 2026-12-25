@@ -140,6 +140,7 @@ erDiagram
 - Injection cleaning uses patterns. It catches all 8 planted descriptions in the dataset, but new wording could get through. The model would then read it, but still couldn't change the address, skip the confirmation or add an unsafe dish.
 - Migrations also run on first use, with no lock between server instances. A new database should be prepared with `npm run db:setup:prod` before it gets traffic.
 - Rate limits don't cover `/mcp` itself, only the ways to get a token. The per-address limits trust the address header that Vercel sets.
+- Above ₹2,000, `/mcp` can prove that the client was refused once and called again, not that a person said yes. In the Genie chat, code checks the user's own words.
 - `avoid_allergens` holds for one MCP call. A client that forgets it later falls back to the profile. The server instructions tell clients to keep sending it.
 - The menu is cached for up to a minute per server instance, so a price or closure changed in the database shows up within that time.
 - Chat allergies are found with patterns. Unusual wording can slip through, which is why the profile is the place for a real allergy.
