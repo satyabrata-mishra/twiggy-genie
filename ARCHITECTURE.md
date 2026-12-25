@@ -97,7 +97,7 @@ sequenceDiagram
 
 **Language.** Code detects English, Hinglish or Hindi from the last few messages and tells the model which to use. When the prompt only said "reply in the user's language", Hinglish requests were understood but answered in English.
 
-**Voice.** Speech becomes text and then follows the same path as typing. If Genie is waiting for a yes, the words go into the message box instead of being sent, so a misheard "yes" can't buy food. Replies are read out by the browser's own voice.
+**Voice.** The browser measures loudness and ends the recording 1.5 seconds after the last word. It compares speech with the background noise, so a fan doesn't keep it running (`components/end-of-speech.ts`). Speech becomes text and then follows the same path as typing. If Genie is waiting for a yes, the words go into the message box instead of being sent, so a misheard "yes" can't buy food. Replies are read out by the browser's own voice.
 
 ## Data model
 

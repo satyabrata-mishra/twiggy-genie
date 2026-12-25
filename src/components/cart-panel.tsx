@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import type { CartView } from "@/lib/commerce/cart";
 import { arrival, isActive, STEP_LABEL, type OrderView } from "./order-view";
+import { ConfirmDialog } from "./confirm-dialog";
 import { outOfArea, sharedChecks } from "./confirmation";
 import { Rating, type FactsById } from "./dish-facts";
 import { Flash } from "./flash";
@@ -148,7 +148,6 @@ function SafetyReceipt({ cart, budget }: { cart: CartView; budget: number }) {
 
 function OrderCard({ order, busy, onCancel }: { order: OrderView; busy: boolean; onCancel: (id: string) => void }) {
   const [confirming, setConfirming] = useState(false);
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const left = useCountdown(order.seconds_remaining);
   const { minutes, faster } = arrival(order, left);
   return (
@@ -172,31 +171,23 @@ function OrderCard({ order, busy, onCancel }: { order: OrderView; busy: boolean;
         ))}
       </ol>
       {faster && <p className="mt-3 text-caption text-muted">Demo: runs faster than real time</p>}
-      {order.can_cancel &&
-        (confirming ? (
-          <div role="group" aria-label="Cancel this order?" className="mt-4 border-t border-line pt-4">
-            <p className="font-medium">Cancel this order?</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button
-                autoFocus
-                onClick={() => {
-                  flushSync(() => setConfirming(false));
-                  cancelRef.current?.focus();
-                }}
-                className={btn.secondary}
-              >
-                Keep it
-              </button>
-              <button disabled={busy} onClick={() => onCancel(order.order_id)} className={btn.danger}>
-                Yes, cancel it
-              </button>
-            </div>
-          </div>
-        ) : (
-          <button ref={cancelRef} disabled={busy} onClick={() => setConfirming(true)} className="mt-1 min-h-11 text-sm text-chili underline underline-offset-4">
+      {order.can_cancel && (
+        <>
+          <button disabled={busy} onClick={() => setConfirming(true)} className="mt-1 min-h-11 text-sm text-chili underline underline-offset-4">
             Cancel order
           </button>
-        ))}
+          {confirming && (
+            <ConfirmDialog
+              title="Cancel this order?"
+              text={`Your ₹${order.total} order from ${order.restaurant.name} will be cancelled. This can't be undone.`}
+              yes="Yes, cancel it"
+              no="Keep it"
+              onYes={() => onCancel(order.order_id)}
+              onClose={() => setConfirming(false)}
+            />
+          )}
+        </>
+      )}
     </section>
   );
 }

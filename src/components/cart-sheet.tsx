@@ -21,7 +21,8 @@ export function CartSheet({ onClose, children }: { onClose: () => void; children
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
+      // React passes a close event on to the dialog around it, so check that it is ours.
+      onClose={(e) => e.target === e.currentTarget && onClose()}
       onClick={(e) => e.target === e.currentTarget && ref.current?.close()}
       aria-label="Your cart and latest order"
       className="sheet mx-auto mt-auto mb-0 max-h-[85dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-bg text-ink shadow-overlay backdrop:bg-black/50"

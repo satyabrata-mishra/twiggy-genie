@@ -30,6 +30,7 @@ import { RichText } from "./rich-text";
 import { forgetChat, useSavedChat } from "./saved-chat";
 import { ToolTrace, type ToolPart } from "./tool-trace";
 import { btn, errorBox, warnBox } from "./ui";
+import { ConfirmDialog, type Question } from "./confirm-dialog";
 import { LOGGED_OUT, tidyReply, toYou } from "./user-copy";
 import { Working } from "./working";
 import { speak, stopSpeaking, useDictation } from "./voice";
@@ -50,6 +51,7 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
   const router = useRouter();
   const [profile, setProfile] = useState(initialProfile);
   const [dialog, setDialog] = useState<"profile" | "assistants" | null>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
   const [cart, setCart] = useState<CartView | null>(null);
   const [order, setOrder] = useState<OrderView | null>(null);
   const [earlier, setEarlier] = useState<OrderView[]>([]);
@@ -387,14 +389,14 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
         name={name}
         rules={foodRules(profile)}
         aloud={aloud}
-        onNewChat={messages.length && !working ? newChat : null}
+        onNewChat={messages.length && !working ? () => setQuestion({ title: "Start a new chat?", text: "This conversation will be cleared. Your cart and orders stay.", yes: "Start new chat", no: "Keep this chat", onYes: newChat }) : null}
         onProfile={() => setDialog("profile")}
         onAloud={() => {
           if (aloud) stopSpeaking();
           setAloud(!aloud);
         }}
         onAssistants={() => setDialog("assistants")}
-        onLogout={logout}
+        onLogout={() => setQuestion({ title: "Log out?", text: "This chat will be cleared from this device. Your cart, orders and food profile stay in your account.", yes: "Log out", no: "Stay logged in", onYes: logout })}
       />
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 pb-4 short:pb-2 lg:grid-cols-[1fr_22rem] 2xl:grid-cols-[1fr_26rem]">
@@ -584,6 +586,7 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
 
       {sheet && <CartSheet onClose={() => setSheet(false)}>{cartPanel}</CartSheet>}
 
+      {question && <ConfirmDialog {...question} onClose={() => setQuestion(null)} />}
       {dialog === "assistants" && <AssistantsDialog onClose={() => setDialog(null)} />}
       {dialog === "profile" && (
         <ProfileDialog

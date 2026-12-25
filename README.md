@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 549 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 557 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -115,7 +115,8 @@ Every tool has typed input and output schemas. Errors come back as `isError` res
 - **Cart claims (`claims.ts`):** if a reply says a dish was added or removed and it wasn't, code makes it true through the same tools, or corrects the reply. It only removes a dish the user can't have.
 - **Allergen claims (`allergen-claims.ts`):** if a reply says a dish contains, or is free of, something the menu data contradicts, code adds a correction.
 - **Hinglish and Hindi:** code detects the language from the last few messages and tells the model which one to answer in.
-- **Voice:** the mic button records up to 30 seconds and Groq Whisper turns it into text. If Genie is waiting for a yes, the text goes into the message box for you to send, so a misheard word can't place an order. "Read aloud" uses the browser's own voice.
+- **Asks first:** logging out, starting a new chat, cancelling an order, and leaving a group or removing someone each open a dialog, with the safe answer selected.
+- **Voice:** tap the mic and talk. Recording stops by itself 1.5 seconds after you finish (or on a second tap, or after 30 seconds), and Groq Whisper turns it into text. If nobody speaks, nothing is sent. If Genie is waiting for a yes, the text goes into the message box for you to send, so a misheard word can't place an order. "Read aloud" uses the browser's own voice.
 - **Suggestions:** the opening ideas follow the time of day in India, plus the weather when it is raining, 32°C or hotter, or 15°C or colder. Weather comes from Open-Meteo, which is sent the city centre and never the address.
 
 Try scripted conversations against the real model (this uses your Groq quota):

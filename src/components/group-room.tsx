@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { GroupView, JoinedGroup } from "@/lib/commerce/groups";
 import { api, ApiError } from "./api";
+import { ConfirmDialog, type Question } from "./confirm-dialog";
 import type { Preview } from "./confirmation";
 import { foodRules } from "./food-rules";
 import { card, GroupFrame } from "./group-frame";
@@ -190,16 +191,26 @@ type Act = (path: string, method: string, body?: unknown) => Promise<void>;
 type RoomProps = { group: JoinedGroup; url: string; busy: boolean; problem: React.ReactNode; act: Act; load: (request: () => Promise<GroupView>) => Promise<void> };
 
 function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
+  const [question, setQuestion] = useState<Question | null>(null);
   const host = g.you!.is_host;
   const open = g.state === "open";
   const active = open || g.state === "time_up";
   const canEdit = open || (host && active); // after the time is up, only the host can change things
   const mine = new Map(g.members.find((m) => m.member_id === g.you!.member_id)?.items.map((i) => [i.dish_id, i.quantity]));
   const set = (dish_id: string, quantity: number, member_id?: string) => act("/items", "PUT", { dish_id, quantity, member_id });
+  const askToRemove = (id: string, name: string | null) =>
+    setQuestion({
+      title: name ? `Remove ${name}?` : "Leave this group?",
+      text: name ? "Their dishes and food rules will be taken off this order." : "Your dishes will be taken off this order.",
+      yes: name ? "Remove" : "Leave",
+      no: name ? "Keep them" : "Stay",
+      onYes: () => void act(`/members?id=${id}`, "DELETE"),
+    });
   const rules = foodRules({ ...g.rules, city: "", budget: 0 }).slice(g.rules.diet === "nonveg" ? 1 : 0, -2); // "non-veg" rules nothing out
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_24rem]">
+      {question && <ConfirmDialog {...question} onClose={() => setQuestion(null)} />}
       <div className="lg:col-start-1">
         <h1 className="mt-2 font-display text-title text-balance">{host ? "Your group order" : `Ordering with ${g.host}`}</h1>
         <p className="mt-1 text-muted">
@@ -253,7 +264,7 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
                     ))}
                   </ul>
                   {canEdit && !m.is_host && (host || you) && (
-                    <button disabled={busy} onClick={() => act(`/members?id=${m.member_id}`, "DELETE")} aria-label={you ? "Leave the group" : `Remove ${m.name}`} className="min-h-11 text-muted underline underline-offset-4">
+                    <button disabled={busy} onClick={() => askToRemove(m.member_id, you ? null : m.name)} aria-label={you ? "Leave the group" : `Remove ${m.name}`} className="min-h-11 text-muted underline underline-offset-4">
                       {you ? "Leave" : "Remove"}
                     </button>
                   )}

@@ -19,7 +19,8 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
+      // React passes a close event on to the dialog around it, so check that it is ours.
+      onClose={(e) => e.target === e.currentTarget && onClose()}
       onPointerDown={(e) => (pressedOutside.current = isOutside(e))}
       onClick={(e) => pressedOutside.current && isOutside(e) && ref.current?.close()}
       aria-label={title}
