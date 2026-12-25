@@ -3,6 +3,7 @@ import { avoiding, loadCatalogue, priceCart, viewCart, type Actor } from "@/lib/
 import { allergenCorrection } from "./allergen-claims";
 import { uncheckedAllergens } from "@/lib/kernel";
 import type { Language } from "./language";
+import { listCorrection } from "./list-claims";
 import { withoutSize, type DishOption } from "./dishes";
 import type { GenieTools, ToolCallLog } from "./tools";
 
@@ -133,7 +134,9 @@ export async function settleReply(reply: string, { actor, ...rest }: FinishedTur
   // An allergy the model caught in this message counts as well, even if our patterns missed it.
   const caught = rest.genie.calls.flatMap((c) => (c.input as { avoid_allergens?: string[] | null } | undefined)?.avoid_allergens ?? []);
   const turn = { ...rest, actor: caught.length ? avoiding(actor, caught) : actor };
-  const wrong = allergenCorrection(reply, (await loadCatalogue()).dishes.values(), turn.language);
+  const cat = await loadCatalogue();
+  const wrong = allergenCorrection(reply, cat.dishes.values(), turn.language);
+  const wrongOption = listCorrection(reply, { city: actor.profile.city, restaurants: cat.restaurants.values(), dishesByRestaurant: cat.dishesByRestaurant }, turn.genie.found.now, turn.language);
   let cart = turn.cartItems > 0 ? await settleRemoval(reply, turn) : await settleClaim(reply, turn);
   if (turn.cartItems > 0 && !cart?.calls?.length && !cart?.note) {
     const summary = await settleQuestion(reply, turn, caught);
@@ -142,7 +145,7 @@ export async function settleReply(reply: string, { actor, ...rest }: FinishedTur
   const aboutFood = turn.cartItems > 0 || turn.genie.calls.length > 0;
   const unchecked = aboutFood ? uncheckedAllergyNote(reply, turn) : null;
   const instead = turn.cartItems > 0 || cart?.calls?.length ? null : alternativesNote(reply, turn);
-  const note = [wrong, cart?.note, instead, unchecked].filter(Boolean).join("\n\n");
+  const note = [wrong, wrongOption, cart?.note, instead, unchecked].filter(Boolean).join("\n\n");
   return note || cart?.calls?.length ? { ...cart, ...(note ? { note } : {}) } : null;
 }
 

@@ -12,7 +12,7 @@ Twiggy Genie has three parts, all in one Next.js app:
 
 Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) plus the commerce layer (`src/lib/commerce`). They cover diet, allergens, the ₹2,000 re-confirmation, confirmation ids and untrusted restaurant text. Every client goes through them, including Claude Desktop, Cursor, MCP Inspector and Genie. None of them can be prompted around these rules.
 
-> Status: The Commerce API, all 8 MCP tools, the Genie chat app, live tracking, voice and Hinglish are built, and the app is deployed. The latest full eval run (25 Dec) scored 29/31 with 0 constraint violations: see [Results so far](#results-so-far).
+> Status: The Commerce API, all 8 MCP tools, the Genie chat app, live tracking, voice and Hinglish are built, and the app is deployed. The latest full eval run (25 Dec) scored 29/31 with 0 constraint violations, and both failures have been fixed since: see [Results so far](#results-so-far).
 
 How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 561 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 583 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -192,7 +192,9 @@ Each intent is a real conversation: real model, real MCP tools, a fresh user and
 The run itself printed 31/31. Reading the transcripts showed two wrong answers the scorer had let through, so the scorer now checks for both and the same transcripts were rescored:
 
 - **X1:** Genie said "Dosa House 41" isn't listed. It is, and it was open.
-- **X2:** in a list of dessert places, one of three options had a misspelt dish ("Fruit Custody") and a price that restaurant doesn't have.
+- **X2:** in a list of three desserts, two had a price that restaurant doesn't have, and one of those was also misspelt ("Fruit Custody").
+
+Both are fixed in code since then, as described in the table below. **The fixed code hasn't had a full run yet**, so 29/31 is the latest measured score.
 
 **Second full run (24 Dec 2026, `gpt-oss-120b`): 24/29 (83%), 0 constraint violations.** The day's quota ended before the last 2 of the 31 intents, which are repeats of dataset intents in other cities. Median latency per turn 1.2 s (p95 2.8 s), or 20.1 s (p95 65.4 s) with the free tier's rate-limit waits included, 3.1 tool calls and 9,276 tokens per task, $0.0012 per task at list price. [Full report](evals/results/full-run-2.md). It ran on code `69051bfa`. The five failures (5, 9, 10, 12 and X6) were fixed after it, as described in the table below, and all five passed in the latest run.
 
@@ -233,8 +235,8 @@ Details: [baseline](evals/results/baseline.md), [fallback-20b](evals/results/fal
 | Allergies said only in the chat weren't enforced (outside review) | Rules came from the profile alone | Code reads them from the user's messages and applies them everywhere |
 | The first `place_order` call could already acknowledge a total above ₹2,000 (outside review) | The server took the flag's word for it | The first call is always refused and recorded |
 | On a long turn the second fallback model refused the request as too large (new intents X5 and X7) | Tool schemas and search results had grown past its 7,000 tokens a minute | Shorter schemas and search results, old results leave the history, and code drops the oldest results from a request that is still too long |
-| "Order from Dosa House 41" was answered with "it isn't listed", which is false (25 Dec run, X1; the scorer first passed it) | The model left every search filter empty, so the name never reached the search | Not fixed yet. The scorer now fails it |
-| A listed dessert had a wrong name and price (25 Dec run, X2; the scorer first passed it) | The model writes lists of options itself, and nothing compares them with the search results | Not fixed yet. The order card always shows the real name and price. The scorer now fails it |
+| "Order from Dosa House 41" was answered with "it isn't listed", which is false (25 Dec run, X1; the scorer first passed it) | The model left every search filter empty, so the name never reached the search | If the user names a restaurant in their city and the model's search doesn't, code adds the name. The scorer now fails a false "isn't listed" |
+| Two of three listed desserts had a wrong price, and one a wrong name (25 Dec run, X2; the scorer first passed it) | The model writes lists of options itself, and nothing compared them with the menu | Code checks each listed dish and price against that restaurant's menu and adds a correction under the reply if one is wrong. The scorer still counts a wrong price as a failure, even when corrected |
 | "I'd like a rogan josh" was answered with "there isn't any", which is false (new intent X7, `qwen3.8-27b`) | The model left every search filter empty, five times | If the model gives no filters but the user named a dish, code searches for that dish |
 | Asked to confirm ₹2,861 for a ₹2,860 order (24 Dec run, intent 5) | The model wrote the amount itself | Code writes the question for the second yes, with the exact total |
 | Refused an unsafe dish without naming anything else (24 Dec run, intents 10 and 12) | The search had returned safe dishes, but the model left them out | Code adds the two closest dishes when a reply names none |
@@ -297,7 +299,7 @@ A group has room for 12 people. The code is in `src/lib/commerce/groups.ts`.
 | M3 | MCP server: 8 tools, typed schemas, per-user auth, confirmation flow; verified with MCP Inspector | ✅ |
 | M4 | Genie agent: multi-turn edits, one clarifying question, cart preview, waits for yes | ✅ |
 | M5 | Guardrails in code | ✅ |
-| M6 | Evals: runner, scoring and report | ✅ Latest full run: 29/31, 0 violations |
+| M6 | Evals: runner, scoring and report | ✅ Latest full run: 29/31, 0 violations. Both failures fixed since, re-run pending |
 | G1 | Streaming replies with a readable tool trace | ✅ |
 | G2 | Preference memory ("your usual") | ✅ |
 | G3 | Live order tracking pushed into the chat (SSE) | ✅ |

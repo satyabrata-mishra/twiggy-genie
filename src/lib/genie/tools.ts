@@ -3,7 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 import { buildMcpServer } from "@/lib/mcp/server";
-import { dishNamesIn, type Actor } from "@/lib/commerce";
+import { dishNamesIn, findNamedRestaurant, type Actor } from "@/lib/commerce";
 import { compactForModel } from "./compact";
 import { dishesIn, type DishOption } from "./dishes";
 import { swapRefusal, type Swap } from "./swap";
@@ -72,6 +72,26 @@ async function missingQuery(args: Record<string, unknown>, said: string): Promis
   return (await dishNamesIn(said)).join(", ") || null;
 }
 
+/** "Not from Dosa House 41", "I ordered from Dosa House 41 yesterday": named, but not asked for. */
+const NOT_THAT_PLACE = /\b(?:not|no|never|except|than|instead of|but|avoid|without|skip|ordered|had|ate|don['’]?t|didn['’]?t)\b[^.,;!?\n]*$/i;
+const NOT_THERE_AFTER = /^\s*(?:(?:se|ka|ke|ki)\s+)?(?:nahi|nahin|mat|ke alawa|chhod)\b/i; // "Dosa House 41 se nahi"
+
+/**
+ * "Order from Dosa House 41" was searched without the name, so Genie said it isn't listed. If the
+ * user names a restaurant in their city and the model's search doesn't, code adds it.
+ */
+export async function searchQuery(args: Record<string, unknown>, said: string, city: string): Promise<unknown> {
+  const place = await findNamedRestaurant(said, city);
+  if (!place?.id) return (await missingQuery(args, said)) ?? args.query;
+  const at = new RegExp(place.name.replace(/ /g, "[^a-z0-9]+"), "i").exec(said);
+  const before = said.slice(0, at?.index ?? 0);
+  const after = at ? said.slice(at.index + at[0].length) : "";
+  if (NOT_THAT_PLACE.test(before) || NOT_THERE_AFTER.test(after)) return args.query;
+  const query = (await missingQuery(args, place.rest)) ?? args.query;
+  if (await findNamedRestaurant(String(query ?? ""), city)) return query;
+  return [place.name, query].filter(Boolean).join(" ");
+}
+
 export async function connectGenieTools(actor: Actor, events: GateEvent[], earlier: DishOption[] = [], swap: Swap | null = null): Promise<GenieTools> {
   const server = buildMcpServer(actor);
   const [clientT, serverT] = InMemoryTransport.createLinkedPair();
@@ -112,7 +132,7 @@ export async function connectGenieTools(actor: Actor, events: GateEvent[], earli
         const args = { ...((input ?? {}) as Record<string, unknown>) };
         if (t.name === "add_to_cart") args.dish_id = cleanDishId(args.dish_id);
 
-        if (t.name === "search_restaurants" && !now.length) args.query = (await missingQuery(args, userTexts(events).at(-1) ?? "")) ?? args.query;
+        if (t.name === "search_restaurants" && !now.length) args.query = await searchQuery(args, userTexts(events).at(-1) ?? "", actor.profile.city);
 
         if (t.name === "place_order") {
           // ORDER GATE (code, not prompt): see gate.ts
