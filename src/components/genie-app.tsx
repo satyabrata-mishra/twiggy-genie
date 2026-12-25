@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useRouter } from "next/navigation";
@@ -442,6 +443,7 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
                       {s}
                     </button>
                   ))}
+                  <Link href="/group" className="inline-flex min-h-11 items-center rounded-3xl border border-line-strong px-4 py-2 hover:border-leaf">Order with friends</Link>
                 </div>
               </div>
             )}

@@ -32,7 +32,7 @@ export function handleError(e: unknown) {
     return errorJson(e.code, e.message, status);
   }
   if (e instanceof CommerceError) {
-    const status = e.code === "NOT_FOUND" ? 404 : e.code === "INVALID_INPUT" ? 400 : 409;
+    const status = e.code === "NOT_FOUND" ? 404 : e.code === "INVALID_INPUT" ? 400 : e.code === "NOT_ALLOWED" ? 403 : 409;
     return errorJson(e.code, e.message, status, e.details);
   }
   if (e instanceof SyntaxError) return errorJson("INVALID_JSON", "Request body must be valid JSON.", 400);

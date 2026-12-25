@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef } from "react";
 import { ThemeSwitch } from "./theme-switch";
 
@@ -58,6 +59,7 @@ export function AppHeader({ name, rules, aloud, onNewChat, onProfile, onAloud, o
       >
         {onNewChat && <button {...pick(onNewChat)}>New chat</button>}
         <button {...pick(onProfile)}>Food profile</button>
+        <Link href="/group" className={item}>Group order</Link>
         <button {...pick(onAloud)}>{aloud ? "Stop reading replies aloud" : "Read replies aloud"}</button>
         <button {...pick(onAssistants)}>Connected assistants</button>
         <p className="px-3 pt-2 pb-1 text-sm text-muted">Theme</p>

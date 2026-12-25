@@ -35,6 +35,8 @@ async function main() {
   const t0 = Date.now();
   const home = await fetch(base);
   check(`home page loads (${Date.now() - t0} ms)`, home.ok && (await home.text()).includes("Twiggy Genie"), home.status);
+  const group = await fetch(`${base}/api/groups/grp_made_up`);
+  check("group orders are ready, and a made-up link opens nothing", group.status === 404 && (await group.text()).includes("NOT_FOUND"), group.status);
   const anon = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   check("/mcp refuses a call without a token", anon.status === 401, anon.status);
 

@@ -11,5 +11,9 @@ export const btn = {
   danger: `${base} border border-chili text-chili hover:bg-chili-soft`,
 };
 
+/** − and +. aria-disabled while busy, not disabled: a disabled button would drop keyboard focus on every tap. */
+export const stepBtn =
+  "grid size-11 place-items-center rounded-lg border border-line-strong hover:border-leaf disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+
 export const errorBox = "rounded-lg bg-chili-soft px-3 py-2 text-sm text-chili";
 export const warnBox = "rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn";

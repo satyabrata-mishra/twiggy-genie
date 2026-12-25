@@ -21,11 +21,14 @@ const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 export const inputCls = "mt-2 w-full min-h-11 rounded-lg border border-line-strong bg-surface px-3 py-2 text-base font-normal text-ink placeholder:text-muted";
 const chipBase = "min-h-11 rounded-3xl border px-4 text-sm";
 const chipOff = "border-line-strong bg-surface hover:border-leaf";
-const chip = (on: boolean) => `${chipBase} ${on ? "border-leaf bg-leaf text-leaf-ink" : chipOff}`;
+export const chip = (on: boolean) => `${chipBase} ${on ? "border-leaf bg-leaf text-leaf-ink" : chipOff}`;
 /** Avoided foods look nothing like a choice you want: red with a cross, not green. */
 const avoidChip = (on: boolean) => `${chipBase} flex items-center gap-1 ${on ? "border-chili bg-chili-soft font-medium text-chili" : chipOff}`;
 
-export function ProfileFields({ value, allergyError, addressNote, onChange }: { value: ProfileDraft; allergyError: string | null; addressNote?: string | null; onChange: (p: ProfileDraft) => void }) {
+type Food = Pick<ProfileDraft, "diet" | "allergens">;
+
+/** Diet and allergies. Also what a friend fills in to join a group order. */
+export function FoodFields({ value, allergyError, onChange: set }: { value: Food; allergyError: string | null; onChange: (patch: Partial<Food>) => void }) {
   const [other, setOther] = useState("");
   const own = (value.allergens ?? []).filter((a) => !ALLERGENS.includes(a)); // typed by the user, not on our menus
   const addOther = () => {
@@ -33,9 +36,8 @@ export function ProfileFields({ value, allergyError, addressNote, onChange }: { 
     setOther("");
     if (typed.length) set({ allergens: [...new Set([...(value.allergens ?? []), ...typed])] });
   };
-  const set = (patch: Partial<ProfileDraft>) => onChange({ ...value, ...patch });
   return (
-    <div className="space-y-4">
+    <>
       <fieldset>
         <legend className="mb-2 text-sm font-medium">Diet</legend>
         <div className="flex flex-wrap gap-2">
@@ -85,6 +87,15 @@ export function ProfileFields({ value, allergyError, addressNote, onChange }: { 
           </p>
         )}
       </fieldset>
+    </>
+  );
+}
+
+export function ProfileFields({ value, allergyError, addressNote, onChange }: { value: ProfileDraft; allergyError: string | null; addressNote?: string | null; onChange: (p: ProfileDraft) => void }) {
+  const set = (patch: Partial<ProfileDraft>) => onChange({ ...value, ...patch });
+  return (
+    <div className="space-y-4">
+      <FoodFields value={value} allergyError={allergyError} onChange={set} />
       <div className="grid grid-cols-2 gap-3 tight:grid-cols-1">
         <label className="text-sm font-medium">
           City

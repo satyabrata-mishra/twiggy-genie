@@ -19,6 +19,8 @@ export const LIMITS = {
   evalTokenIp: { max: 600, minutes: 60 }, // automated tests create a user per task
   chatUser: { max: 40, minutes: 10 }, // each message costs model quota
   voiceUser: { max: 30, minutes: 10 },
+  groupStartUser: { max: 20, minutes: 60 },
+  groupJoinIp: { max: 60, minutes: 60 }, // friends often share one Wi-Fi
 } as const;
 type Limit = keyof typeof LIMITS;
 

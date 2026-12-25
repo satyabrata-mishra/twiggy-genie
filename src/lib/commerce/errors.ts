@@ -19,7 +19,10 @@ export type CommerceErrorCode =
   | "CART_CHANGED"
   | "HIGH_VALUE_ACK_REQUIRED"
   | "OVER_BUDGET_ACK_REQUIRED"
-  | "CANNOT_CANCEL";
+  | "CANNOT_CANCEL"
+  | "GROUP_CLOSED"
+  | "GROUP_UNSAFE"
+  | "NOT_ALLOWED";
 
 export class CommerceError extends Error {
   constructor(

@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 518 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 539 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -261,6 +261,19 @@ npm run smoke -- https://<your-deployment>
 
 These are public demo accounts, created by `npm run db:setup`.
 
+## Group orders
+
+Log in, choose **Order with friends**, pick a restaurant and share the link. Friends open it without an account, give their name, diet and allergies, and add dishes. To try it alone, open the link in a private window.
+
+- **Safe for everyone:** the group's food rules are combined (strictest diet, all allergies), and the menu shows only dishes that fit. So one vegetarian makes the whole order vegetarian, because the food is shared.
+- **Someone joins late with an allergy:** dishes already added that they can't have are marked, and the order is blocked until those are taken off.
+- **Who owes what:** each person's share is their own dishes. Delivery is free, so the shares add up to the total.
+- **Only the host orders:** with the same summary, confirmation id and second yes above ₹2,000 or the group's budget. If anyone changes a dish after the review, the host has to review again.
+- **Privacy:** friends see the combined rules, not whose they are, and never the address. In a group of two, that is easy to work out.
+- **Time limit:** the host chooses how long friends have, from 5 minutes to 6 hours, and can add 10 minutes. Everyone sees the same countdown, set by the server. When it ends, friends can't change anything and the host has 30 more minutes to review and order. Nothing is ordered by itself.
+
+A group has room for 12 people. The code is in `src/lib/commerce/groups.ts`.
+
 ## Feature status
 
 | ID | Feature | Status |
@@ -277,7 +290,7 @@ These are public demo accounts, created by `npm run db:setup`.
 | Bonus | Voice in and out | ✅ Tested with synthetic English speech; not yet with a real microphone |
 | Bonus | Hinglish | ✅ |
 | Bonus | Time-of-day and weather suggestions | ✅ |
-| Bonus | Group orders | Not built |
+| Bonus | Group orders from a shared link, safe for everyone in the group | ✅ |
 
 ## AI usage log
 

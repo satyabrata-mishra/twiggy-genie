@@ -10,12 +10,8 @@ import { Flash } from "./flash";
 import { OrderHistory } from "./order-history";
 import { Check, Minus, Plus } from "./icons";
 import { Spinner } from "./spinner";
-import { btn, errorBox, warnBox } from "./ui";
+import { btn, errorBox, stepBtn, warnBox } from "./ui";
 import { toYou } from "./user-copy";
-
-// aria-disabled while busy, not disabled: a disabled button would drop keyboard focus on every tap.
-const stepBtn =
-  "grid size-11 place-items-center rounded-lg border border-line-strong hover:border-leaf disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
 
 type Props = {
   cart: CartView | null;

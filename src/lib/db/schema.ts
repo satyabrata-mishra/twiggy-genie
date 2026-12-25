@@ -192,6 +192,62 @@ export const orders = pgTable(
   (t) => [index("orders_user_idx").on(t.userId)],
 );
 
+// ---------- Group orders ----------
+
+/** Friends add dishes from a shared link. The id is the secret in that link. Only the host can order. */
+export const groups = pgTable(
+  "groups",
+  {
+    id: text("id").primaryKey(), // "grp_<random>"
+    hostId: uuid("host_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    restaurantId: text("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id),
+    budget: integer("budget").notNull(),
+    /** The host's latest summary. The group is ordered once an order exists for it. */
+    previewId: text("preview_id").references(() => orderPreviews.id),
+    /** Set while the order is being placed, so nobody can add a dish that would be left out. */
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("groups_host_idx").on(t.hostId)],
+);
+
+/** The host has a user id, and their food rules are read from their profile. Friends need no account. */
+export const groupMembers = pgTable(
+  "group_members",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    groupId: text("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").unique(),
+    name: text("name").notNull(),
+    diet: dietEnum("diet").notNull(),
+    allergens: text("allergens").array().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("group_members_group_idx").on(t.groupId)],
+);
+
+export const groupItems = pgTable(
+  "group_items",
+  {
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => groupMembers.id, { onDelete: "cascade" }),
+    dishId: text("dish_id")
+      .notNull()
+      .references(() => dishes.id),
+    quantity: integer("quantity").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.memberId, t.dishId] })],
+);
+
 export type User = typeof users.$inferSelect;
 export type Profile = typeof profiles.$inferSelect;
 export type Restaurant = typeof restaurants.$inferSelect;

@@ -134,6 +134,16 @@ erDiagram
 | Opening hours off by default | Most cities have nothing open from 23:00 to 10:00, so a night visitor would see an empty app. `is_open=false` always applies | Late-night orders succeed at places whose posted hours say closed. The user sees a warning first |
 | Free Groq tier with fallback models | No cost, and a limit on one model doesn't stop the chat | Reply quality can vary; safety doesn't, since it is in code |
 
+## Group orders
+
+A group adds no second way to order. `groups.ts` combines everyone's rules into one `Actor`: the host's account and address, the strictest diet, all allergies and the group's budget. The usual kernel, cart, `preview_order` and `place_order` code then runs with it, so the checks are the same as for one person. The MCP tools and Genie don't know about groups.
+
+- **Why shared rules, not one check per person:** group food is usually shared, and a mix-up at the table shouldn't be dangerous. The cost is that a non-veg friend can't add chicken when someone is vegetarian.
+- **Who is who:** the host is known by their login session. A friend gets a random token in an httpOnly cookie, and only its hash is stored. The group id in the link is 15 random bytes.
+- **Time limit:** the server decides when time is up and sends the seconds left, not a clock time, so a phone with the wrong time shows the same countdown.
+- **Two people at once:** every change locks the group's row. While the order is being placed, changes are refused, so no dish can be left out without anyone noticing.
+- **Limits:** reviewing a group order replaces what is in the host's cart. The page asks for updates every 3 seconds instead of holding a connection open for each friend. If the host orders the reviewed cart through Genie instead, the group page doesn't know.
+
 ## Known limits
 
 - The chat history comes from the browser, so someone could forge a "yes" in their own session. They gain nothing by it: it is their own cart, they could press the button instead, and the server still checks the confirmation id, diet and allergens.
@@ -148,4 +158,4 @@ erDiagram
 - The address isn't geocoded. Distance and ETA are measured to the city centre, so they are the same for every address in a city.
 - MCP clients need a bearer token. There is no OAuth sign-in, so a client that only supports OAuth can't connect directly; `mcp-remote` covers Claude Desktop and Cursor.
 - The free model quota is shared by everyone using the live app. When all three models are busy, Genie waits up to 20 seconds in total per turn and then says so.
-- Payments, group orders and an admin view were left out to keep the ordering path solid.
+- Payments and an admin view were left out to keep the ordering path solid.
