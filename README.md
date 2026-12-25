@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 539 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 542 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -103,6 +103,7 @@ Every tool has typed input and output schemas. Errors come back as `isError` res
 - **Automatic preview:** every cart change made by Genie is followed by `preview_order` in code. Left to the prompt, the model sometimes asked "shall I place it?" with no preview behind the question.
 - **Live cart in context:** the current cart goes into the instructions each turn, so "make it two" doesn't stack on an old item and edits made on screen are respected.
 - **Your usual:** the order a user has placed most often, worked out from order history and re-checked against today's profile and opening hours. "My usual" adds it without a search.
+- **Order again:** every past order has a button that puts it back in the cart at today's prices. All its dishes are checked against today's diet, allergies and opening hours first; if one doesn't fit, the cart stays as it was. It ends in the usual order card, so ordering still takes a yes.
 - **Live tracking:** `GET /api/orders/:id/events` is a Server-Sent Events stream. The order card and the chat update when the status changes, including when the order is cancelled elsewhere.
 - **Rate limits:** the fixed instructions come first in the prompt so Groq can cache them, since cached tokens don't count towards its limits. If the main model is still rate limited, the same request goes to each of `GENIE_FALLBACK_MODELS` in turn (default `openai/gpt-oss-20b`, then `qwen/qwen3.8-27b`). If all are busy, Genie waits for the first one to be free, for up to 20 seconds in total per turn. Old search results are dropped from the history, so a long chat stays under the per-minute limit.
 - **Allergies said in the chat (`kernel/stated.ts`):** "I'm allergic to soy" or "no dairy" is found in code and applied to search, cart and order for the rest of the chat. It can only make the profile stricter.
@@ -135,6 +136,7 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
 | `POST /api/orders/preview` | Preview and get a confirmation id |
 | `GET` / `POST /api/orders` | List orders, or place one |
 | `GET /api/orders/:id`, `POST /api/orders/:id/cancel` | Track or cancel |
+| `POST /api/orders/:id/reorder` | Put a past order back in the cart |
 | `GET /api/orders/:id/events` | Live status as Server-Sent Events |
 | `POST /api/voice` | Speech to text (signed-in browser only) |
 | `GET /api/suggestions` | Ideas for the time of day and weather |

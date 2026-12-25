@@ -28,11 +28,12 @@ type Props = {
   onQuantity: (dishId: string, quantity: number) => Promise<unknown>;
   onCancel: (orderId: string) => void;
   onReview: () => void;
+  onReorder: (order: OrderView) => void;
   /** The chat already shows this exact cart with a confirm button. */
   awaitingYes: boolean;
 };
 
-export function CartPanel({ cart, facts, budget, address, order, earlier, error, busy, cancelBusy, onQuantity, onCancel, onReview, awaitingYes }: Props) {
+export function CartPanel({ cart, facts, budget, address, order, earlier, error, busy, cancelBusy, onQuantity, onCancel, onReview, onReorder, awaitingYes }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const active = !!order && isActive(order);
   const away = outOfArea(cart);
@@ -116,7 +117,7 @@ export function CartPanel({ cart, facts, budget, address, order, earlier, error,
           </p>
         )}
       </section>
-      <OrderHistory orders={order && !active ? [order, ...earlier] : earlier} />
+      <OrderHistory orders={order && !active ? [order, ...earlier] : earlier} busy={busy} replacesCart={!!cart?.items.length} onReorder={onReorder} />
     </div>
   );
 }

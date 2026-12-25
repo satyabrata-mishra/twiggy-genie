@@ -8,7 +8,7 @@ import { btn } from "./ui";
 const when = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 /** Everything but the order being tracked: one line each, details on tap. */
-export function OrderHistory({ orders }: { orders: OrderView[] }) {
+export function OrderHistory({ orders, busy, replacesCart, onReorder }: { orders: OrderView[]; busy: boolean; replacesCart: boolean; onReorder: (o: OrderView) => void }) {
   const [all, setAll] = useState(false);
   if (!orders.length) return null;
   return (
@@ -34,6 +34,12 @@ export function OrderHistory({ orders }: { orders: OrderView[] }) {
                 <p>Placed {when.format(new Date(o.placed_at))}</p>
                 <p>To: {o.delivery_address}</p>
                 <p>Order ID: {o.order_id}</p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-2">
+                  <button disabled={busy} onClick={() => onReorder(o)} aria-label={`Order again from ${o.restaurant.name}: ${o.items.map((i) => i.name).join(", ")}`} className={`text-ink ${btn.secondary}`}>
+                    Order again
+                  </button>
+                  {replacesCart && <span>Replaces your current cart</span>}
+                </div>
               </div>
             </details>
           </li>

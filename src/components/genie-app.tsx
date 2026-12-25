@@ -267,6 +267,9 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
     if (cancelled) setUpdates((u) => [...u, cancelled]);
   }
 
+  /** What was said in this chat, so buttons follow the same allergies and limits as Genie. */
+  const chatRules = () => ({ said: saidIn(messages), said_since_order: saidIn(sinceLastOrder(messages)), avoid_allergens: avoidedSoFar(messages) });
+
   /**
    * Buttons that already know exactly what to do skip the model: same cart and preview rules on
    * the server, but instant, free, and no chance of picking the wrong dish. The result joins the
@@ -280,7 +283,7 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
     setCartBusy(true);
     try {
       const next = await change();
-      const preview = await api<Preview>("/api/orders/preview", { method: "POST", body: { said: saidIn(messages), said_since_order: saidIn(sinceLastOrder(messages)), avoid_allergens: avoidedSoFar(messages) } });
+      const preview = await api<Preview>("/api/orders/preview", { method: "POST", body: chatRules() });
       atEnd.current = true;
       setMessages((ms) => [...ms, ...buttonTurn(text, tool, next, preview)]);
     } catch (e) {
@@ -313,6 +316,9 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
     inputRef.current?.focus();
   }
 
+  /** Every dish is checked against today's rules first. If one doesn't fit, the cart stays as it was. */
+  const reorder = (o: OrderView) =>
+    withoutModel(`Order again from ${o.restaurant.name}: ${o.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}`, "add_to_cart", () => api<CartView>(`/api/orders/${o.order_id}/reorder`, { method: "POST", body: chatRules() }));
   const review = () => withoutModel("Show me the order summary", "view_cart", () => api<CartView>("/api/cart"));
   const swap = (from: Preview["items"][number], to: Alternative) =>
     withoutModel(`Swap it for ${to.name} from ${to.restaurant}`, "add_to_cart", async () => {
@@ -362,6 +368,7 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
       onQuantity={(dish_id, quantity) => cartAction("/api/cart", { dish_id, quantity, mode: "set" })}
       onCancel={cancelOrder}
       onReview={review}
+      onReorder={reorder}
       awaitingYes={needsYes && !cartChanged}
     />
   );
