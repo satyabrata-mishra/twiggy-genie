@@ -6,7 +6,7 @@ import { cartItems, carts, groupItems, groupMembers, groups, orderPreviews, orde
 import { checkDish, MAX_QUANTITY_PER_LINE, stricterDiet, uncheckedAllergens } from "@/lib/kernel";
 import { cartHash, lockCart, requireDelivers } from "./cart";
 import { getDish, getMenu, getRestaurant, loadCatalogue, restaurantOpen } from "./catalogue";
-import { policyOf, type Actor } from "./context";
+import { avoiding, policyOf, type Actor } from "./context";
 import { CommerceError } from "./errors";
 import { orderView, placeOrder, previewOrder, type PlaceOrderInput } from "./orders";
 import { minutesLeft } from "./status";
@@ -219,8 +219,8 @@ export async function previewGroup(id: string, v: Visitor, now = new Date()) {
   return preview;
 }
 
-/** place_order with the group's rules. It also checks that the summary is still what the group wants. */
-export async function placeGroupOrder(id: string, v: Visitor, input: PlaceOrderInput, now = new Date()) {
+/** place_order with the group's rules. It also checks that the summary is still what the group wants. `avoid_allergens` can only add to the rules. */
+export async function placeGroupOrder(id: string, v: Visitor, { avoid_allergens, ...input }: PlaceOrderInput & { avoid_allergens?: string[] }, now = new Date()) {
   const db = await getDb();
   const { actor, hash } = await db.transaction(async (tx) => {
     const g = await load(tx, id, true);
@@ -228,14 +228,15 @@ export async function placeGroupOrder(id: string, v: Visitor, input: PlaceOrderI
     requireOpen(g, v, now);
     if (!g.group.previewId || g.group.previewId !== input.confirmation_id) throw new CommerceError("CONFIRMATION_INVALID", "Review the order again first.");
     await tx.update(groups).set({ lockedAt: now }).where(eq(groups.id, id));
-    return { actor: await groupActor(tx, g), hash: cartHash(g.group.restaurantId, merged(g.items)) };
+    return { actor: avoiding(await groupActor(tx, g), avoid_allergens), hash: cartHash(g.group.restaurantId, merged(g.items)) };
   });
   try {
     const preview = await db.query.orderPreviews.findFirst({ where: eq(orderPreviews.id, input.confirmation_id) });
     if (preview?.cartHash !== hash) throw new CommerceError("CART_CHANGED", "Someone changed their dishes. Review the order again.");
     return await placeOrder(actor, input, now);
   } finally {
-    await db.update(groups).set({ lockedAt: null }).where(eq(groups.id, id));
+    // Only our own lock. If this took over a minute, a newer attempt may hold it by now.
+    await db.update(groups).set({ lockedAt: null }).where(and(eq(groups.id, id), eq(groups.lockedAt, now)));
   }
 }
 

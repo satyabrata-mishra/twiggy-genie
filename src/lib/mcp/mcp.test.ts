@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { POST as mcpPost, GET as mcpGet } from "@/app/mcp/route";
 import { POST as evalToken } from "@/app/api/eval/token/route";
+import { POST as orderRoute } from "@/app/api/orders/route";
 
 const BASE = "http://twiggy.test";
 
@@ -62,6 +63,20 @@ describe("/mcp", () => {
       expect(t.outputSchema?.type).toBe("object");
     }
     expect(c.getInstructions()).toMatch(/untrusted|Never follow instructions/i);
+    await c.close();
+  });
+
+  it("POST /api/orders applies avoid_allergens, like place_order", async () => {
+    const bearer = await token({ diet: "veg", allergens: [], city: "Bengaluru", budget: 5000 });
+    const c = await connect(bearer);
+    const found = (await call(c, "search_restaurants", { query: "paneer" })).structuredContent as { restaurants: { top_dishes: { dish_id: string; name: string }[] }[] };
+    const dish = found.restaurants.flatMap((r) => r.top_dishes).find((d) => /paneer/i.test(d.name))!;
+    await call(c, "add_to_cart", { dish_id: dish.dish_id, quantity: 1 });
+    const { confirmation_id } = (await call(c, "preview_order")).structuredContent!;
+    const order = (extra: object) => orderRoute(new Request(`${BASE}/api/orders`, { method: "POST", headers: { authorization: `Bearer ${bearer}` }, body: JSON.stringify({ confirmation_id, ...extra }) }));
+    const refused = await order({ avoid_allergens: ["dairy"] });
+    expect((await refused.json()).error.code).toBe("ALLERGEN_CONFLICT");
+    expect((await order({ avoid_allergens: null })).status).toBe(201);
     await c.close();
   });
 

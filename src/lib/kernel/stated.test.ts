@@ -18,6 +18,9 @@ describe("food rules stated in the chat", () => {
     ["I don't eat egg", ["egg"]],
     ["kuch bhi, dairy nahi", ["dairy"]],
     ["biryani but no paneer", ["paneer"]],
+    ["I'm allergic to buttermilk", ["dairy"]],
+    ["mujhe chaas se allergy hai", ["dairy"]],
+    ["no lassi or chaas", ["chaas", "lassi"]],
   ])("%s", (said, want) => expect(avoid(said)).toEqual(want));
   it.each(["I want prawn curry", "egg fried rice please", "why is there no paneer?", "no, paneer tikka", "No, don't order yet", "I'll take the Paneer Butter Masala from Tadka Express 33", "I'm not allergic to dairy", "extra cheese please", "I have no nut allergy", "yes"])("adds nothing for: %s", (said) => expect(avoid(said)).toEqual([]));
   it("lasts for the chat, and only a wish can be taken back with \"is fine\"", () => {
@@ -35,6 +38,13 @@ describe("food rules stated in the chat", () => {
 });
 
 describe("allergies the menu data doesn't cover", () => {
+  it("knows buttermilk, chaas and lassi are dairy, and doesn't mistake chaat for chaas", () => {
+    for (const w of ["buttermilk", "Butter milk", "chaas", "chaach", "Lassi", "sweet lassi"]) expect(profileAllergens([w]), w).toContain("dairy");
+    expect(uncheckedNote(profileAllergens(["buttermilk", "chaas", "lassi"]))).toBeNull();
+    const d = (name: string) => ({ id: "1", name, vegType: "veg" as const, jainFriendly: true, allergens: [] });
+    expect(checkDish({ diet: "veg", allergens: ["dairy"] }, d("Masala Chaas")).allowed).toBe(false);
+    for (const allergens of [["dairy"], ["chaas"]]) expect(checkDish({ diet: "veg", allergens }, d("Papdi Chaat")).allowed).toBe(true);
+  });
   it("keeps them, and ignores 'none'", () => {
     expect(profileAllergens(["Sesame seeds", "Peanuts", "milk and eggs", "none", ""]).sort()).toEqual(["dairy", "egg", "peanut", "sesame seed"]);
     expect(profileAllergens(["nut allergy", "ghee"]).sort()).toEqual(["dairy", "peanut", "tree_nut"]);

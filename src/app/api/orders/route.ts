@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { dishFacts, listOrders, placeOrder, usualFor, viewCart } from "@/lib/commerce";
+import { avoiding, dishFacts, listOrders, placeOrder, usualFor, viewCart } from "@/lib/commerce";
 import { withActor } from "@/lib/http";
 import { placeOrderInput, noNulls } from "@/lib/mcp/schemas";
 
@@ -15,5 +15,12 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  return withActor(req, async (actor) => placeOrder(actor, noNulls(z.object(placeOrderInput).parse(await req.json()))), 201);
+  return withActor(
+    req,
+    async (actor) => {
+      const { avoid_allergens, ...input } = z.object(placeOrderInput).parse(await req.json());
+      return placeOrder(avoiding(actor, avoid_allergens ?? []), noNulls(input));
+    },
+    201,
+  );
 }

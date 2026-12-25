@@ -30,6 +30,11 @@ const SYNONYMS: Record<string, Allergen[]> = {
   yogurt: ["dairy"],
   yoghurt: ["dairy"],
   doodh: ["dairy"],
+  buttermilk: ["dairy"],
+  chaas: ["dairy"],
+  chhaas: ["dairy"],
+  chaach: ["dairy"],
+  lassi: ["dairy"],
   whey: ["dairy"],
   casein: ["dairy"],
   gluten: ["gluten"],
@@ -85,6 +90,9 @@ const SYNONYMS: Record<string, Allergen[]> = {
   crustaceans: ["shellfish"],
 };
 
+/** "Prawns" → "prawn". "Chaas" keeps its s, or "no chaas" would hide every chaat. */
+export const singular = (word: string) => word.replace(/(?<!aa)s$/, "");
+
 /** Every word above, for finding allergies in what a user writes. */
 export const knownFoodWords = [...new Set(Object.keys(SYNONYMS).flatMap((w) => (w.endsWith("s") || w === "soy" ? [w] : [w, `${w}s`])))];
 
@@ -112,7 +120,7 @@ const DAIRY_SHAPED = new Set("milk butter cream cheese curd yogurt yoghurt".spli
 
 /** "Soy sauce" → soy. Words that aren't a known food or form stay too, so the user hears they can't be checked. */
 function insidePhrase(phrase: string): string[] {
-  const words = phrase.split(" ").map((w) => w.replace(/(?<=\w{2})s$/, ""));
+  const words = phrase.split(" ").map((w) => (w.length > 2 ? singular(w) : w));
   const out: string[] = [];
   let rest = false;
   words.forEach((w, i) => {
@@ -160,7 +168,7 @@ export const uncheckedNote = (allergens: readonly string[]): string | null => {
 const NAME_HINTS: Record<Allergen, RegExp> = {
   peanut: /peanut|groundnut|moongphali/i,
   tree_nut: /cashew|kaju|almond|badam|pista|walnut|akhrot/i,
-  dairy: /paneer|ghee|butter|cream|malai|curd|dahi|cheese|milk|kheer|lassi|raita|khoya|rabri/i,
+  dairy: /paneer|ghee|butter|cream|malai|curd|dahi|cheese|milk|kheer|lassi|chh?aa(?:s|ch)\b|raita|khoya|rabri/i,
   shellfish: /prawn|shrimp|crab|lobster|jhinga/i,
   egg: /\begg|omelette|\banda\b/i,
   gluten: /naan|roti|paratha|kulcha|bread|pasta|noodle|maida|wheat|pizza|burger/i,

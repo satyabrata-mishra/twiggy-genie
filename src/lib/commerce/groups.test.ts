@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import raw from "../../../data/dishes.json";
 import { profileInputSchema } from "@/lib/auth/profile";
@@ -7,6 +7,13 @@ import { getDb } from "@/lib/db";
 import { groupMembers, groups } from "@/lib/db/schema";
 import { addToCart, cancelOrder, listOrders, searchRestaurants, viewCart, type Actor } from "@/lib/commerce";
 import { extendGroup, GROUP_MINUTES, HOST_EXTRA_MINUTES, joinGroup, MAX_MEMBERS, openGroupOf, placeGroupOrder, previewGroup, removeMember, setGroupItem, startGroup, viewGroup, type JoinedGroup, type Visitor } from "./groups";
+
+/** Runs just before an order is placed, to act as something happening meanwhile. */
+const meanwhile = vi.hoisted(() => ({ run: async () => {} }));
+vi.mock("./orders", async (original) => {
+  const real = await original<typeof import("./orders")>();
+  return { ...real, placeOrder: async (...args: Parameters<typeof real.placeOrder>) => (await meanwhile.run(), real.placeOrder(...args)) };
+});
 
 const prev = process.env.ENFORCE_HOURS;
 beforeAll(() => void (process.env.ENFORCE_HOURS = "false"));
@@ -282,5 +289,35 @@ describe("the time limit", () => {
     await setGroupItem(g.id, ravi, one(g), late);
     const long = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: GROUP_MINUTES.max });
     await expect(extendGroup(long.id, g.host)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+});
+
+describe("placing a group order", () => {
+  it("applies an extra allergy sent with the order", async () => {
+    const g = await setup();
+    await setGroupItem(g.id, g.host, { dish_id: g.dairy.id, quantity: 1 });
+    const { confirmation_id } = await previewGroup(g.id, g.host);
+    await expect(placeGroupOrder(g.id, g.host, { confirmation_id, avoid_allergens: ["buttermilk"] })).rejects.toMatchObject({ code: "ALLERGEN_CONFLICT" });
+    expect(await listOrders(g.actor)).toHaveLength(0);
+    expect((await g.view()).state).toBe("open");
+  });
+
+  it("releases only its own lock, not a newer attempt's", async () => {
+    const g = await setup({}, 1); // over budget, so the first yes is always refused
+    await setGroupItem(g.id, g.host, { dish_id: g.plain.id, quantity: 1 });
+    const { confirmation_id } = await previewGroup(g.id, g.host);
+    const db = await getDb();
+    const lock = async () => (await db.select().from(groups).where(eq(groups.id, g.id)))[0].lockedAt;
+    const newer = new Date(Date.now() + 5_000);
+    meanwhile.run = async () => void (await db.update(groups).set({ lockedAt: newer }).where(eq(groups.id, g.id)));
+    try {
+      await expect(placeGroupOrder(g.id, g.host, { confirmation_id })).rejects.toThrow();
+    } finally {
+      meanwhile.run = async () => {};
+    }
+    expect(await lock()).toEqual(newer);
+    await db.update(groups).set({ lockedAt: null }).where(eq(groups.id, g.id));
+    await expect(placeGroupOrder(g.id, g.host, { confirmation_id })).rejects.toThrow();
+    expect(await lock()).toBeNull(); // its own lock is released
   });
 });

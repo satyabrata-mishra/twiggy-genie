@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 
 export const POST = (req: Request, ctx: GroupContext) =>
   withVisitor(ctx, async (id, visitor) => {
-    await placeGroupOrder(id, visitor, noNulls(z.object(placeOrderInput).parse(await req.json())));
+    const { avoid_allergens, ...input } = z.object(placeOrderInput).parse(await req.json());
+    await placeGroupOrder(id, visitor, { ...noNulls(input), avoid_allergens: avoid_allergens ?? [] });
     return viewGroup(id, visitor);
   });

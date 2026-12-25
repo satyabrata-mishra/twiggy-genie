@@ -1,5 +1,5 @@
 import type { Diet } from "@/lib/db/schema";
-import { isIngredientGroup, knownFoodWords, profileAllergens } from "./allergens";
+import { isIngredientGroup, knownFoodWords, profileAllergens, singular } from "./allergens";
 
 /**
  * Food rules the user states in the chat itself: "I'm allergic to soy", "no dairy please",
@@ -44,7 +44,7 @@ const ABOUT_MENU = /\b(?:why|is there|are there|there is|there's|there are)\b[^.
 const DIET_SAID = /\b(?:i'm|im|i am|we're|we are|main|mai|hum)\s+(?:a |an |pure |strictly |strict |actually )*(vegetarians?|veg|vegans?|jains?|eggetarians?)\b(?! mood| food| dish| meal)/;
 
 /** "dairy" and "nuts" mean the whole group. "No paneer" means that one ingredient, not all dairy. */
-const wish = (words: string[]) => words.flatMap((w) => split(w)).flatMap((w) => (isIngredientGroup(w) ? profileAllergens([w]) : [w.replace(/s$/, "")]));
+const wish = (words: string[]) => words.flatMap((w) => split(w)).flatMap((w) => (isIngredientGroup(w) ? profileAllergens([w]) : [singular(w)]));
 const split = (list: string) => list.split(/\s*(?:,|\/|&|\band\b|\bor\b|\bnor\b|\baur\b|\bya\b)\s*(?:no |any )?/).filter(Boolean);
 const allergy = (words: string[]) => profileAllergens(words.map((w) => w.replace(STOP, "")));
 
