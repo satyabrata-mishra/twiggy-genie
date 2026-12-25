@@ -1,3 +1,4 @@
+import type { UIMessage } from "ai";
 import {
   pgTable,
   text,
@@ -247,6 +248,15 @@ export const groupItems = pgTable(
   },
   (t) => [primaryKey({ columns: [t.memberId, t.dishId] })],
 );
+
+/** The conversation with Genie, one per account. Saved by the browser after each finished turn. */
+export const chats = pgTable("chats", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  messages: jsonb("messages").$type<UIMessage[]>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export type User = typeof users.$inferSelect;
 export type Profile = typeof profiles.$inferSelect;

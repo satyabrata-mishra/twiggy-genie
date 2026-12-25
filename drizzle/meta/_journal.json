@@ -29,6 +29,13 @@
       "when": 1798178536132,
       "tag": "0003_group_orders",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798218885749,
+      "tag": "0004_saved_chats",
+      "breakpoints": true
     }
   ]
 }

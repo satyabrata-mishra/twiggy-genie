@@ -146,11 +146,12 @@ A group adds no second way to order. `groups.ts` combines everyone's rules into 
 
 ## Known limits
 
-- The chat history comes from the browser, so someone could forge a "yes" in their own session. They gain nothing by it: it is their own cart, they could press the button instead, and the server still checks the confirmation id, diet and allergens.
+- The chat is saved per account (`lib/chats.ts`), but the browser still sends the history with each message, so someone could forge a "yes" in their own session. They gain nothing by it: it is their own cart, they could press the button instead, and the server still checks the confirmation id, diet and allergens.
 - Injection cleaning uses patterns. It catches all 8 planted descriptions in the dataset, but new wording could get through. The model would then read it, but still couldn't change the address, skip the confirmation or add an unsafe dish.
 - Migrations also run on first use, with no lock between server instances. A new database should be prepared with `npm run db:setup:prod` before it gets traffic.
 - Rate limits don't cover `/mcp` itself, only the ways to get a token. The per-address limits trust the address header that Vercel sets.
 - Above ₹2,000, `/mcp` can prove that the client was refused once and called again, not that a person said yes. In the Genie chat, code checks the user's own words.
+- One saved chat per account. With the app open on two devices, the last one used wins, and the other shows the new messages after a reload.
 - `avoid_allergens` holds for one MCP call. A client that forgets it later falls back to the profile. The server instructions tell clients to keep sending it.
 - The menu is cached for up to a minute per server instance, so a price or closure changed in the database shows up within that time.
 - Chat allergies are found with patterns. Unusual wording can slip through, which is why the profile is the place for a real allergy.

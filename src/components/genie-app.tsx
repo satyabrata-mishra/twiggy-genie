@@ -47,7 +47,18 @@ const STATUS_TEXT: Record<string, (r: string) => string> = {
 
 const saidIn = (messages: UIMessage[]) => userTexts(gateEventsFromUIMessages(messages)).slice(-200).map((t) => t.slice(0, 4000));
 
-export function GenieApp({ userId, name, initialProfile, ideas }: { userId: string; name: string; initialProfile: ProfileForm; ideas: string[] }) {
+type AppProps = {
+  userId: string;
+  name: string;
+  initialProfile: ProfileForm;
+  ideas: string[];
+  /** The conversation saved in the account. */
+  chat: UIMessage[];
+  /** False for the shared demo logins: their chat stays in this browser tab. */
+  chatInAccount: boolean;
+};
+
+export function GenieApp({ userId, name, initialProfile, ideas, chat, chatInAccount }: AppProps) {
   const router = useRouter();
   const [profile, setProfile] = useState(initialProfile);
   const [dialog, setDialog] = useState<"profile" | "assistants" | null>(null);
@@ -73,10 +84,11 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
   const atEnd = useRef(true);
 
   const { messages, setMessages, sendMessage, status, error, clearError, regenerate, stop } = useChat({
+    messages: chat,
     transport: new DefaultChatTransport({ api: "/api/chat" }),
   });
   const working = status === "submitted" || status === "streaming";
-  useSavedChat(userId, messages, working, setMessages);
+  useSavedChat(userId, chatInAccount, messages, working, setMessages);
 
   // Weather can take a moment, so the time-based ideas render first and this fills in.
   useEffect(() => {
@@ -396,7 +408,7 @@ export function GenieApp({ userId, name, initialProfile, ideas }: { userId: stri
           setAloud(!aloud);
         }}
         onAssistants={() => setDialog("assistants")}
-        onLogout={() => setQuestion({ title: "Log out?", text: "This chat will be cleared from this device. Your cart, orders and food profile stay in your account.", yes: "Log out", no: "Stay logged in", onYes: logout })}
+        onLogout={() => setQuestion({ title: "Log out?", text: chatInAccount ? "Your chat, cart, orders and food profile stay in your account." : "This chat will be cleared from this device. Your cart, orders and food profile stay in your account.", yes: "Log out", no: "Stay logged in", onYes: logout })}
       />
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 pb-4 short:pb-2 lg:grid-cols-[1fr_22rem] 2xl:grid-cols-[1fr_26rem]">
