@@ -1,0 +1,10 @@
+erDiagram
+  users ||--|| profiles : has
+  users ||--o{ auth_tokens : "signs in with"
+  users ||--o| carts : has
+  carts ||--o{ cart_items : contains
+  restaurants ||--o{ dishes : serves
+  dishes ||--o{ cart_items : "added as"
+  users ||--o{ order_previews : requests
+  order_previews ||--o| orders : "becomes at most one"
+  users ||--o{ orders : places

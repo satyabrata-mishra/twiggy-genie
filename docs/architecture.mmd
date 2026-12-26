@@ -1,0 +1,27 @@
+flowchart TB
+  subgraph Clients
+    UI["Genie web app<br/>chat, voice, cart"]
+    EXT["Claude Desktop, Cursor,<br/>MCP Inspector, hidden tests"]
+  end
+
+  subgraph App["Next.js app"]
+    CHAT["POST /api/chat<br/>Genie agent loop"]
+    GATE["Order gate<br/>was that a yes to this cart?"]
+    REST["REST routes<br/>/api/cart, /api/orders, ..."]
+    MCP["MCP server, 8 tools<br/>POST /mcp"]
+    COM["Commerce layer<br/>search, cart, preview, orders"]
+    KER["Constraint Kernel<br/>diet, allergens, hours, injection, limits"]
+  end
+
+  LLM["Groq<br/>chat models, Whisper"]
+  DB[("Postgres<br/>Neon or PGlite")]
+
+  UI --> CHAT
+  UI --> REST
+  EXT -- "bearer token" --> MCP
+  CHAT <--> LLM
+  CHAT --> GATE -- "in-memory MCP" --> MCP
+  MCP --> COM
+  REST --> COM
+  COM --> KER
+  COM --> DB

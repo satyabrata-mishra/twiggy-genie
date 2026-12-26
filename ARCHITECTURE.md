@@ -2,35 +2,9 @@
 
 One Next.js app serves three things: a commerce API, an MCP server and the Genie chat app. They share one set of rules and one Postgres database.
 
-```mermaid
-flowchart TB
-  subgraph Clients
-    UI["Genie web app<br/>chat, voice, cart"]
-    EXT["Claude Desktop, Cursor,<br/>MCP Inspector, hidden tests"]
-  end
+<img src="docs/architecture.png" width="553" alt="The web app reaches the Genie agent loop and the REST routes. Other MCP clients reach the MCP server with a bearer token. Genie goes through the order gate to the same MCP server. MCP and REST both use the commerce layer, which uses the Constraint Kernel and Postgres.">
 
-  subgraph App["Next.js app"]
-    CHAT["POST /api/chat<br/>Genie agent loop"]
-    GATE["Order gate<br/>was that a yes to this cart?"]
-    REST["REST routes<br/>/api/cart, /api/orders, ..."]
-    MCP["MCP server, 8 tools<br/>POST /mcp"]
-    COM["Commerce layer<br/>search, cart, preview, orders"]
-    KER["Constraint Kernel<br/>diet, allergens, hours, injection, limits"]
-  end
-
-  LLM["Groq<br/>chat models, Whisper"]
-  DB[("Postgres<br/>Neon or PGlite")]
-
-  UI --> CHAT
-  UI --> REST
-  EXT -- "bearer token" --> MCP
-  CHAT <--> LLM
-  CHAT --> GATE -- "in-memory MCP" --> MCP
-  MCP --> COM
-  REST --> COM
-  COM --> KER
-  COM --> DB
-```
+<sub>Drawn from [docs/architecture.mmd](docs/architecture.mmd)</sub>
 
 Two smaller routes are left out: `/api/voice` sends a recording to Groq Whisper and returns text, and `/api/suggestions` reads the weather for the user's city from Open-Meteo.
 
@@ -73,25 +47,9 @@ This proves that a preview of this exact cart happened. It can't prove that a pe
 
 ## One Genie turn
 
-```mermaid
-sequenceDiagram
-  actor U as User
-  participant G as Genie
-  participant M as Model
-  participant T as MCP tools
-  U->>G: something spicy under ₹300
-  G->>M: rules, profile, live cart, message
-  M->>T: search_restaurants
-  T-->>M: safe dishes, and what was hidden
-  M->>T: add_to_cart
-  Note over G,T: code previews the cart after every change
-  T-->>M: cart, preview, confirmation id
-  M-->>U: summary, "shall I place it?"
-  U->>G: yes
-  Note over G: gate checks the yes and supplies the id
-  G->>T: place_order
-  T-->>U: order placed, then live status
-```
+![One order, step by step: the user asks, the model searches and adds to the cart through MCP tools, code previews the cart, the user says yes, the gate checks it, and the order is placed.](docs/order-flow.png)
+
+<sub>Drawn from [docs/order-flow.mmd](docs/order-flow.mmd)</sub>
 
 **Ask or act.** If the request names anything orderable (a dish, taste, price or time), Genie acts and shows a preview, which costs the user nothing to refuse. It asks one question when there is nothing to search for ("something nice") or the choice is the user's, such as replacing a cart from another restaurant.
 
@@ -101,18 +59,9 @@ sequenceDiagram
 
 ## Data model
 
-```mermaid
-erDiagram
-  users ||--|| profiles : has
-  users ||--o{ auth_tokens : "signs in with"
-  users ||--o| carts : has
-  carts ||--o{ cart_items : contains
-  restaurants ||--o{ dishes : serves
-  dishes ||--o{ cart_items : "added as"
-  users ||--o{ order_previews : requests
-  order_previews ||--o| orders : "becomes at most one"
-  users ||--o{ orders : places
-```
+![Tables and how they relate: users, profiles, auth_tokens, carts, cart_items, restaurants, dishes, order_previews and orders.](docs/data-model.png)
+
+<sub>Drawn from [docs/data-model.mmd](docs/data-model.mmd)</sub>
 
 - `auth_tokens` covers browser sessions and MCP tokens. Only SHA-256 hashes are stored.
 - `restaurants` keeps the original description and a cleaned one. Only the cleaned one is ever returned.

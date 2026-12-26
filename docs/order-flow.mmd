@@ -1,0 +1,17 @@
+sequenceDiagram
+  actor U as User
+  participant G as Genie
+  participant M as Model
+  participant T as MCP tools
+  U->>G: something spicy under ₹300
+  G->>M: rules, profile, live cart, message
+  M->>T: search_restaurants
+  T-->>M: safe dishes, and what was hidden
+  M->>T: add_to_cart
+  Note over G,T: code previews the cart after every change
+  T-->>M: cart, preview, confirmation id
+  M-->>U: summary, "shall I place it?"
+  U->>G: yes
+  Note over G: gate checks the yes and supplies the id
+  G->>T: place_order
+  T-->>U: order placed, then live status

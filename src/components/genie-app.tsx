@@ -23,6 +23,8 @@ import { NOT_YET } from "@/lib/genie/language";
 import { Flash } from "./flash";
 import { foodRules } from "./food-rules";
 import { ConfirmActions, OrderSummary } from "./order-summary";
+import { ChevronRight } from "./icons";
+import { OrderHistoryDialog } from "./order-history";
 import { isActive, STEP_LABEL, type OrderView } from "./order-view";
 import { ProfileDialog } from "./profile-dialog";
 import type { ProfileForm } from "./profile-fields";
@@ -73,6 +75,7 @@ export function GenieApp({ userId, name, initialProfile, ideas, chat, chatInAcco
   const [cartBusy, setCartBusy] = useState(false);
   const [cartSeenAt, setCartSeenAt] = useState(-1);
   const [sheet, setSheet] = useState(false);
+  const [pastOpen, setPastOpen] = useState(false);
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<Suggestions>({ ideas, weather: null });
   const [notice, setNotice] = useState<string | null>(null);
@@ -241,7 +244,10 @@ export function GenieApp({ userId, name, initialProfile, ideas, chat, chatInAcco
   // The login can end while the page is open. Trying again can't help then, only logging in.
   const loggedOut = [notice, cartError, error && chatError(error)].includes(LOGGED_OUT);
   useEffect(() => {
-    if (loggedOut) setSheet(false);
+    if (loggedOut) {
+      setSheet(false);
+      setPastOpen(false);
+    }
   }, [loggedOut]);
 
   function newChat() {
@@ -367,6 +373,8 @@ export function GenieApp({ userId, name, initialProfile, ideas, chat, chatInAcco
     onNo: () => answer(NOT_YET),
     onReview: review,
   };
+  // Every order but the one on its way.
+  const past = order && !activeOrderId ? [order, ...earlier] : earlier;
   const replyId = messages.filter((m) => !isStatusUpdate(m)).at(-1)?.id;
   const cartPanel = (
     <CartPanel
@@ -375,7 +383,7 @@ export function GenieApp({ userId, name, initialProfile, ideas, chat, chatInAcco
       budget={profile.budget}
       address={profile.address}
       order={order}
-      earlier={earlier}
+      earlier={past}
       error={cartError}
       busy={cartBusy || working}
       cancelBusy={cartBusy}
@@ -387,9 +395,9 @@ export function GenieApp({ userId, name, initialProfile, ideas, chat, chatInAcco
     />
   );
   // Small screens: one line above the message box that opens the cart. An order on its way is named too.
-  const orderLabel = order && `${activeOrderId ? "Order" : "Last order"}: ${STEP_LABEL[order.status].toLowerCase()}`;
+  const orderLabel = order && activeOrderId && `Order: ${STEP_LABEL[order.status].toLowerCase()}`;
   const barText = cart?.items.length
-    ? [`${cart.item_count} ${cart.item_count === 1 ? "item" : "items"}`, `₹${cart.total}`, activeOrderId ? orderLabel : away ? "can't be delivered" : `${cart.eta_minutes} min`].join(" · ")
+    ? [`${cart.item_count} ${cart.item_count === 1 ? "item" : "items"}`, `₹${cart.total}`, orderLabel ? orderLabel : away ? "can't be delivered" : `${cart.eta_minutes} min`].join(" · ")
     : cartError
       ? "Your cart needs a look"
       : orderLabel;
@@ -411,7 +419,7 @@ export function GenieApp({ userId, name, initialProfile, ideas, chat, chatInAcco
         onLogout={() => setQuestion({ title: "Log out?", text: chatInAccount ? "Your chat, cart, orders and food profile stay in your account." : "This chat will be cleared from this device. Your cart, orders and food profile stay in your account.", yes: "Log out", no: "Stay logged in", onYes: logout })}
       />
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 pb-4 short:pb-2 lg:grid-cols-[1fr_22rem] 2xl:grid-cols-[1fr_26rem]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-6 pb-4 short:pb-2 lg:grid-cols-[1fr_22rem] 2xl:grid-cols-[1fr_26rem]">
         <main className="flex min-h-0 min-w-0 flex-col rounded-2xl border border-line bg-surface">
           {/* The greeting is the heading until the chat replaces it. */}
           {started && <h1 className="sr-only">Your chat with Genie</h1>}
@@ -593,9 +601,21 @@ export function GenieApp({ userId, name, initialProfile, ideas, chat, chatInAcco
           </div>
         </main>
 
+        {past.length > 0 && (
+          <button
+            onClick={() => setPastOpen(true)}
+            aria-haspopup="dialog"
+            className="-my-3 flex min-h-11 items-center short:-mb-2 justify-between gap-3 rounded-lg px-[min(1rem,5vw)] text-left text-sm font-medium lg:hidden"
+          >
+            Earlier orders
+            <ChevronRight className="text-muted" />
+          </button>
+        )}
+
         <aside className="side relative hidden lg:block lg:overflow-y-auto">{cartPanel}</aside>
       </div>
 
+      {pastOpen && <OrderHistoryDialog orders={past} busy={cartBusy || working} replacesCart={!!cart?.items.length} onReorder={reorder} onClose={() => setPastOpen(false)} />}
       {sheet && <CartSheet onClose={() => setSheet(false)}>{cartPanel}</CartSheet>}
 
       {question && <ConfirmDialog {...question} onClose={() => setQuestion(null)} />}

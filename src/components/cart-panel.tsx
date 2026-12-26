@@ -117,7 +117,7 @@ export function CartPanel({ cart, facts, budget, address, order, earlier, error,
           </p>
         )}
       </section>
-      <OrderHistory orders={order && !active ? [order, ...earlier] : earlier} busy={busy} replacesCart={!!cart?.items.length} onReorder={onReorder} />
+      <OrderHistory orders={earlier} busy={busy} replacesCart={!!cart?.items.length} onReorder={onReorder} />
     </div>
   );
 }

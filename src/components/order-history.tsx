@@ -1,19 +1,40 @@
 "use client";
 
 import { useState } from "react";
+import { Dialog } from "./dialog";
 import { ChevronRight } from "./icons";
 import { STEP_LABEL, type OrderView } from "./order-view";
 import { btn } from "./ui";
 
 const when = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
+type Props = { orders: OrderView[]; busy: boolean; replacesCart: boolean; onReorder: (o: OrderView) => void };
+
+/** Small screens: the same list, one tap away from the row under the chat. */
+export function OrderHistoryDialog({ onClose, onReorder, ...rest }: Props & { onClose: () => void }) {
+  return (
+    <Dialog title="Earlier orders" onClose={onClose}>
+      {(close) => (
+        <OrderHistory
+          {...rest}
+          inDialog
+          onReorder={(o) => {
+            close(); // the answer is in the chat
+            onReorder(o);
+          }}
+        />
+      )}
+    </Dialog>
+  );
+}
+
 /** Everything but the order being tracked: one line each, details on tap. */
-export function OrderHistory({ orders, busy, replacesCart, onReorder }: { orders: OrderView[]; busy: boolean; replacesCart: boolean; onReorder: (o: OrderView) => void }) {
-  const [all, setAll] = useState(false);
+export function OrderHistory({ orders, busy, replacesCart, onReorder, inDialog = false }: Props & { inDialog?: boolean }) {
+  const [all, setAll] = useState(inDialog);
   if (!orders.length) return null;
   return (
     <section aria-label="Earlier orders" className="px-1 text-sm">
-      <h2 className="text-caption text-muted">Earlier orders</h2>
+      {!inDialog && <h2 className="text-caption text-muted">Earlier orders</h2>}
       <ul>
         {(all ? orders : orders.slice(0, 1)).map((o) => (
           <li key={o.order_id}>
@@ -45,7 +66,7 @@ export function OrderHistory({ orders, busy, replacesCart, onReorder }: { orders
           </li>
         ))}
       </ul>
-      {orders.length > 1 && (
+      {!inDialog && orders.length > 1 && (
         <button aria-expanded={all} onClick={() => setAll(!all)} className={`-ml-3 ${btn.quiet}`}>
           {all ? "Show fewer" : `Show ${orders.length - 1} more`}
         </button>
