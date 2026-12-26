@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 
-import { btn } from "./ui";
+import { Cross } from "./icons";
+import { closeBtn } from "./ui";
 
 /** The cart on small screens: a native modal dialog docked to the bottom. */
 export function CartSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
@@ -29,8 +30,8 @@ export function CartSheet({ onClose, children }: { onClose: () => void; children
     >
       <div className="px-[min(1rem,5vw)] pb-6">
         <div className="sticky top-0 z-10 flex justify-end bg-bg py-2">
-          <button onClick={() => ref.current?.close()} className={btn.quiet}>
-            Close
+          <button aria-label="Close" onClick={() => ref.current?.close()} className={closeBtn}>
+            <Cross />
           </button>
         </div>
         {children}

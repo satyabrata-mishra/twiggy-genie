@@ -15,5 +15,8 @@ export const btn = {
 export const stepBtn =
   "grid size-11 place-items-center rounded-lg border border-line-strong hover:border-leaf disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
 
+/** The ✕ at the top of a dialog. It sits at the edge, so the icon lines up with the content below. */
+export const closeBtn = "-mr-3 grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:text-ink";
+
 export const errorBox = "rounded-lg bg-chili-soft px-3 py-2 text-sm text-chili";
 export const warnBox = "rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn";
