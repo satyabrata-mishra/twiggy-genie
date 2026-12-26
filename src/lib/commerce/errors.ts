@@ -21,6 +21,7 @@ export type CommerceErrorCode =
   | "OVER_BUDGET_ACK_REQUIRED"
   | "CANNOT_CANCEL"
   | "GROUP_CLOSED"
+  | "GROUP_CHANGED"
   | "GROUP_UNSAFE"
   | "NOT_ALLOWED";
 

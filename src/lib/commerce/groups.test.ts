@@ -8,7 +8,7 @@ import { groupMembers, groups } from "@/lib/db/schema";
 import { addToCart, cancelOrder, listOrders, previewOrder, searchRestaurants, viewCart, type Actor } from "@/lib/commerce";
 import { REOPEN_MINUTES } from "./reopen-group";
 import { defaultGroupName, groupName, MAX_GROUP_NAME } from "./group-name";
-import { closeGroup, extendGroup, GROUP_MINUTES, HOST_EXTRA_MINUTES, joinGroup, MAX_MEMBERS, openGroupOf, placeGroupOrder, previewGroup, removeMember, renameGroup, setGroupItem, setGroupMode, startGroup, viewGroup, type JoinedGroup, type Visitor } from "./groups";
+import { closeGroup, deleteGroup, extendGroup, GROUP_MINUTES, HOST_EXTRA_MINUTES, joinGroup, MAX_MEMBERS, groupsOf, placeGroupOrder, previewGroup, removeMember, renameGroup, setGroupItem, setGroupMode, startGroup, viewGroup, type JoinedGroup, type Visitor } from "./groups";
 
 /** Runs just before an order is placed, to act as something happening meanwhile. */
 const meanwhile = vi.hoisted(() => ({ run: async () => {} }));
@@ -289,12 +289,12 @@ describe("dishes and shares", () => {
 
   it("start with the host's cart, unless it is from another restaurant", async () => {
     const g = await setup();
+    await getDb().then((db) => db.delete(groups).where(eq(groups.id, g.id))); // no other group
     await addToCart(g.actor, { dish_id: g.plain.id, quantity: 2 });
     const same = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: 10 });
     expect(((await viewGroup(same.id, g.host)) as JoinedGroup).total).toBe(2 * g.plain.price);
-    expect((await viewGroup(g.id, g.host)).state).toBe("ended"); // one open group at a time
-    expect((await openGroupOf(g.actor.userId))!.id).toBe(same.id);
     const elsewhere = (await searchRestaurants(g.actor, { limit: 25 })).restaurants.find((r) => r.restaurant_id !== g.restaurant)!;
+    await getDb().then((db) => db.delete(groups).where(eq(groups.id, same.id)));
     const other = await startGroup(g.actor, "Asha", { restaurant_id: elsewhere.restaurant_id, budget: 900, minutes: 10 });
     expect(((await viewGroup(other.id, g.host)) as JoinedGroup).total).toBe(0);
   });
@@ -329,7 +329,7 @@ describe("placing the order", () => {
     expect(order).toMatchObject({ total: g.plain.price, delivery_address: "12 Lodhi Road" });
     expect(await g.view(ravi)).toMatchObject({ state: "ordered", order: { status: "PLACED" }, total: g.plain.price });
     expect((await viewCart(g.actor)).items).toEqual([]);
-    expect(await openGroupOf(g.actor.userId)).toBeNull();
+    expect(await groupsOf(g.actor.userId)).toMatchObject([{ id: g.id, state: "ordered", order_status: "PLACED", total: g.plain.price, people: 2 }]);
     for (const late of [() => setGroupItem(g.id, ravi, { dish_id: g.plain2.id, quantity: 1 }), () => g.join("Late"), () => previewGroup(g.id, g.host), () => placeGroupOrder(g.id, g.host, { confirmation_id })])
       await expect(late()).rejects.toMatchObject({ code: "GROUP_CLOSED" });
   });
@@ -350,7 +350,7 @@ describe("placing the order", () => {
     const seen = await g.view(ravi);
     expect(seen).toMatchObject({ state: "open", cancelled: true, order: null, total: g.plain.price + 2 * g.plain2.price });
     expect(seen.seconds_left).toBeGreaterThan(REOPEN_MINUTES * 60 - 10);
-    expect((await openGroupOf(g.actor.userId))!.id).toBe(g.id);
+    expect(await groupsOf(g.actor.userId)).toMatchObject([{ id: g.id, state: "open", cancelled: true, order_status: null }]);
     await expect(placeGroupOrder(g.id, g.host, old)).rejects.toThrow(); // the old yes doesn't count again
     expect(await listOrders(g.actor)).toHaveLength(1);
     await setGroupItem(g.id, ravi, { dish_id: g.plain2.id, quantity: 1 });
@@ -362,14 +362,14 @@ describe("placing the order", () => {
     expect((await g.view(ravi)).state).toBe("ordered");
   });
 
-  it("stays over when the host has started another group before cancelling", async () => {
+  it("opens the group again after a cancel, also when the host has started another one since", async () => {
     const g = await setup();
     await setGroupItem(g.id, g.host, { dish_id: g.plain.id, quantity: 1 });
     const { order_id } = await placeGroupOrder(g.id, g.host, await previewGroup(g.id, g.host));
-    const next = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: 10 }, new Date(Date.now() + 1000));
+    const next = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: 10 });
     await cancelOrder(g.actor, order_id);
-    expect((await viewGroup(g.id, g.host, new Date(Date.now() + 2000))).state).toBe("ended");
-    expect((await openGroupOf(g.actor.userId))!.id).toBe(next.id);
+    expect(await g.view()).toMatchObject({ state: "open", cancelled: true, total: g.plain.price });
+    expect(await viewGroup(next.id, g.host)).toMatchObject({ state: "open", total: 0 });
   });
 
   it("needs a new summary when anyone changes a dish after the review", async () => {
@@ -378,7 +378,7 @@ describe("placing the order", () => {
     await setGroupItem(g.id, ravi, { dish_id: g.plain.id, quantity: 1 });
     const old = await previewGroup(g.id, g.host);
     await setGroupItem(g.id, ravi, { dish_id: g.plain2.id, quantity: 1 });
-    await expect(placeGroupOrder(g.id, g.host, old)).rejects.toMatchObject({ code: "CART_CHANGED" });
+    await expect(placeGroupOrder(g.id, g.host, old)).rejects.toMatchObject({ code: "GROUP_CHANGED" });
     const fresh = await previewGroup(g.id, g.host);
     await expect(placeGroupOrder(g.id, g.host, old)).rejects.toMatchObject({ code: "CONFIRMATION_INVALID" });
     expect((await placeGroupOrder(g.id, g.host, fresh)).total).toBe(g.plain.price + g.plain2.price);
@@ -412,6 +412,89 @@ describe("placing the order", () => {
   });
 });
 
+describe("several groups at once", () => {
+  async function two() {
+    const a = await setup();
+    const ravi = await a.join("Ravi");
+    await setGroupItem(a.id, ravi, { dish_id: a.plain.id, quantity: 2 });
+    return { a, ravi, start: () => startGroup(a.actor, "Asha", { restaurant_id: a.restaurant, budget: 900, minutes: 5, name: "Second" }) };
+  }
+
+  it("run side by side, each with its own people, dishes and timer", async () => {
+    const { a, ravi, start } = await two();
+    const b = await start();
+    expect(await a.view(ravi)).toMatchObject({ state: "open", total: 2 * a.plain.price });
+    expect(await viewGroup(b.id, ravi)).toMatchObject({ you: null }); // joining one is not joining the other
+    await expect(setGroupItem(b.id, ravi, { dish_id: a.plain.id, quantity: 1 })).rejects.toMatchObject({ code: "NOT_ALLOWED" });
+    await closeGroup(b.id, a.host);
+    expect((await a.view()).state).toBe("open");
+    const list = await groupsOf(a.actor.userId);
+    expect(list.map((g) => [g.id, g.state])).toEqual(expect.arrayContaining([[a.id, "open"], [b.id, "time_up"]]));
+    expect(list.find((g) => g.id === a.id)).toMatchObject({ people: 2, total: 2 * a.plain.price });
+    expect(await groupsOf((await setup()).actor.userId)).toHaveLength(1); // only your own
+  });
+
+  it("never copies one group's dishes into the next through the host's cart", async () => {
+    const { a, start } = await two();
+    await previewGroup(a.id, a.host); // the cart now has Ravi's dishes
+    expect(await viewGroup((await start()).id, a.host)).toMatchObject({ total: 0 });
+  });
+
+  it("never mixes up their orders: reviewing one makes the other's summary useless", async () => {
+    const { a, start } = await two();
+    const b = await start();
+    await setGroupItem(b.id, a.host, { dish_id: a.plain2.id, quantity: 1 });
+    const forA = await previewGroup(a.id, a.host);
+    const forB = await previewGroup(b.id, a.host);
+    await expect(placeGroupOrder(a.id, a.host, forA)).rejects.toMatchObject({ code: "GROUP_CHANGED", message: expect.stringContaining("another group") });
+    await expect(placeGroupOrder(a.id, a.host, forB)).rejects.toMatchObject({ code: "CONFIRMATION_INVALID" });
+    expect((await placeGroupOrder(b.id, a.host, forB)).total).toBe(a.plain2.price);
+    await expect(placeGroupOrder(a.id, a.host, forA)).rejects.toMatchObject({ code: "GROUP_CHANGED" }); // now the cart is empty
+    expect((await placeGroupOrder(a.id, a.host, await previewGroup(a.id, a.host))).total).toBe(2 * a.plain.price);
+    expect((await groupsOf(a.actor.userId)).map((g) => g.state)).toEqual(["ordered", "ordered"]);
+  });
+
+  it("are listed with the ones still going first, then the newest", async () => {
+    const { a, start } = await two();
+    const b = await start();
+    await setGroupItem(b.id, a.host, { dish_id: a.plain2.id, quantity: 1 });
+    await placeGroupOrder(b.id, a.host, await previewGroup(b.id, a.host));
+    expect((await groupsOf(a.actor.userId)).map((g) => g.id)).toEqual([a.id, b.id]); // b is newer, but done
+  });
+
+  it("can be deleted by the host, with everything friends typed in, and the others stay", async () => {
+    const { a, ravi, start } = await two();
+    const b = await start();
+    for (const v of [ravi, {}, (await setup()).host]) await expect(deleteGroup(a.id, v)).rejects.toMatchObject({ code: "NOT_ALLOWED" });
+    await deleteGroup(a.id, a.host);
+    expect((await groupsOf(a.actor.userId)).map((g) => g.id)).toEqual([b.id]);
+    expect(await getDb().then((db) => db.select().from(groupMembers).where(eq(groupMembers.groupId, a.id)))).toEqual([]);
+    for (const gone of [() => a.view(ravi), () => a.join("Late"), () => setGroupItem(a.id, ravi, { dish_id: a.plain.id, quantity: 1 }), () => deleteGroup(a.id, a.host)]) await expect(gone()).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("can't be deleted while the order is on its way, and the order outlives the group", async () => {
+    const { a } = await two();
+    const { order_id } = await placeGroupOrder(a.id, a.host, await previewGroup(a.id, a.host));
+    await expect(deleteGroup(a.id, a.host)).rejects.toMatchObject({ code: "GROUP_CLOSED" });
+    await deleteGroup(a.id, a.host, new Date(Date.now() + 3 * 3_600_000)); // delivered
+    expect((await listOrders(a.actor)).map((o) => o.order_id)).toEqual([order_id]);
+  });
+
+  it("can be deleted after a cancelled order too", async () => {
+    const { a } = await two();
+    const { order_id } = await placeGroupOrder(a.id, a.host, await previewGroup(a.id, a.host));
+    await cancelOrder(a.actor, order_id);
+    await deleteGroup(a.id, a.host);
+    expect((await listOrders(a.actor)).map((o) => o.status)).toEqual(["CANCELLED"]);
+  });
+
+  it("don't count someone who was removed", async () => {
+    const { a, ravi } = await two();
+    await removeMember(a.id, a.host, (await a.view(ravi)).you!.member_id);
+    expect(await groupsOf(a.actor.userId)).toMatchObject([{ people: 1, total: 0 }]);
+  });
+});
+
 describe("the time limit", () => {
   const after = (minutes: number) => new Date(Date.now() + minutes * 60_000);
   const one = (g: Awaited<ReturnType<typeof setup>>, quantity = 1) => ({ dish_id: g.plain.id, quantity });
@@ -434,7 +517,9 @@ describe("the time limit", () => {
     const raviId = (await g.view(ravi)).you!.member_id;
     for (const tried of [() => setGroupItem(g.id, ravi, one(g, 3), late), () => setGroupItem(g.id, ravi, one(g, 0), late), () => removeMember(g.id, ravi, raviId, "", late), () => joinGroup(g.id, { name: "Late", ...food("veg") }, null, late)])
       await expect(tried()).rejects.toMatchObject({ code: "GROUP_CLOSED", message: expect.stringContaining("closed for changes") });
-    expect((await openGroupOf(g.actor.userId, late))!.id).toBe(g.id);
+    const [listed] = await groupsOf(g.actor.userId, late);
+    expect(listed).toMatchObject({ id: g.id, state: "time_up", seconds_left: 0 });
+    expect(listed.order_seconds_left).toBeGreaterThan((HOST_EXTRA_MINUTES - 2) * 60);
     expect(await listOrders(g.actor)).toEqual([]); // running out of time never orders by itself
     await setGroupItem(g.id, g.host, one(g), late);
     const p = await previewGroup(g.id, g.host, late);
@@ -447,7 +532,7 @@ describe("the time limit", () => {
     const over = after(10 + HOST_EXTRA_MINUTES + 1);
     expect((await viewGroup(g.id, g.host, over)).state).toBe("ended");
     for (const tried of [() => previewGroup(g.id, g.host, over), () => extendGroup(g.id, g.host, over)]) await expect(tried()).rejects.toMatchObject({ code: "GROUP_CLOSED" });
-    expect(await openGroupOf(g.actor.userId, over)).toBeNull();
+    expect(await groupsOf(g.actor.userId, over)).toMatchObject([{ state: "ended", order_seconds_left: 0, cancelled: false }]);
   });
 
   it("can be extended by the host only, also after it ran out, up to the longest time", async () => {

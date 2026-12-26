@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { currentUser } from "@/lib/auth/session";
 import { groupName } from "@/lib/commerce/group-name";
-import { GROUP_MINUTES, openGroupOf, startGroup } from "@/lib/commerce/groups";
+import { GROUP_MINUTES, groupsOf, startGroup } from "@/lib/commerce/groups";
 import { GROUP_MODES } from "@/lib/db/schema";
 import { errorJson, handleError, json } from "@/lib/http";
 import { limit } from "@/lib/rate-limit";
@@ -11,12 +11,12 @@ export const dynamic = "force-dynamic";
 
 const input = z.object({ restaurant_id: z.string().min(1).max(20), budget: z.number().int().positive().max(100_000), minutes: z.number().int().min(GROUP_MINUTES.min).max(GROUP_MINUTES.max), mode: z.enum(GROUP_MODES).optional(), name: groupName.optional() });
 
-/** The host's group that is still open, if any. */
+/** Every group order this person started. */
 export async function GET() {
   try {
     const me = await currentUser();
     if (!me) return errorJson("UNAUTHORIZED", "Sign in first.", 401);
-    return json({ open: await openGroupOf(me.user.id) });
+    return json({ groups: await groupsOf(me.user.id) });
   } catch (e) {
     return handleError(e);
   }

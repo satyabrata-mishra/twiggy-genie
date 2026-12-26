@@ -6,6 +6,7 @@ import type { GroupView, JoinedGroup } from "@/lib/commerce/groups";
 import { api, ApiError } from "./api";
 import { ConfirmDialog, type Question } from "./confirm-dialog";
 import type { Preview } from "./confirmation";
+import { clock, useSecondsLeft } from "./countdown";
 import { foodRules } from "./food-rules";
 import { card, GroupFrame } from "./group-frame";
 import { ModeChoice, MODES } from "./group-mode";
@@ -47,7 +48,10 @@ export function GroupRoom({ id, me }: { id: string; me: Me }) {
           failed = false;
         } catch (e) {
           if (stopped) return;
-          if (e instanceof ApiError && e.code === "NOT_FOUND") return setError("This group order doesn't exist. Check the link.");
+          if (e instanceof ApiError && e.code === "NOT_FOUND") {
+            setGroup(null); // the host may have deleted it while it was open here
+            return setError("This group order doesn't exist, or the host deleted it.");
+          }
           failed = true;
           setError((e as Error).message);
         }
@@ -82,7 +86,7 @@ export function GroupRoom({ id, me }: { id: string; me: Me }) {
   );
   if (!group) {
     return (
-      <GroupFrame back={!!me}>
+      <GroupFrame back={me ? "groups" : null}>
         <main className="mx-auto max-w-xl">
           <h1 className="mt-6 font-display text-title">Group order</h1>
           {problem || <p className="py-12 text-center text-leaf"><Spinner label="Loading the group order" className="size-8" /></p>}
@@ -92,13 +96,13 @@ export function GroupRoom({ id, me }: { id: string; me: Me }) {
   }
   if (!group.you && group.removed) {
     return (
-      <GroupFrame back={!!me}>
+      <GroupFrame back={me ? "groups" : null}>
         <Removed host={group.host} group={group.name} note={group.removed.note} />
       </GroupFrame>
     );
   }
   return (
-    <GroupFrame back={!!me}>
+    <GroupFrame back={me ? "groups" : null}>
       <TimeLeft group={group} busy={busy} onExtend={() => act("/extend", "POST")} onClose={() => act("/close", "POST")} />
       {group.you ? (
         <Room group={group as JoinedGroup} url={url} busy={busy} problem={problem} act={act} load={load} />
@@ -108,27 +112,6 @@ export function GroupRoom({ id, me }: { id: string; me: Me }) {
     </GroupFrame>
   );
 }
-
-/** Every screen counts down from the server's number, so they agree even if a phone's clock is wrong. */
-function useSecondsLeft(fromServer: number) {
-  const [left, setLeft] = useState(fromServer);
-  const end = useRef(0);
-  useEffect(() => {
-    const now = performance.now();
-    // The server rounds, and answers take a moment. Only a real difference may move the clock.
-    if (Math.abs(end.current - (now + fromServer * 1000)) > 1500) end.current = now + fromServer * 1000;
-    const tick = () => setLeft(Math.max(0, Math.ceil((end.current - performance.now()) / 1000)));
-    tick();
-    const timer = setInterval(tick, 250);
-    return () => clearInterval(timer);
-  }, [fromServer]);
-  return left;
-}
-
-const clock = (s: number) => {
-  const [h, m, sec] = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60];
-  return `${h ? `${h}:` : ""}${String(m).padStart(h ? 2 : 1, "0")}:${String(sec).padStart(2, "0")}`;
-};
 
 /** Stays at the top while the menu scrolls. */
 function TimeLeft({ group: g, busy, onExtend, onClose }: { group: GroupView; busy: boolean; onExtend: () => void; onClose: () => void }) {
@@ -253,6 +236,11 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
         <p className="mt-1 text-muted">
           {host ? "Your group order" : `Ordering with ${g.host}`} · {g.restaurant.name} · {g.restaurant.cuisine}
         </p>
+        {host && (
+          <Link href="/group" className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4">
+            All your groups
+          </Link>
+        )}
         {g.state === "ordered" && g.order && (
           <p role="status" className={`mt-4 ${card} font-medium`}>
             {g.order.status === "CANCELLED" ? "This order was cancelled." : g.order.status === "DELIVERED" ? "Delivered. Enjoy!" : `${g.order.status === "PLACED" ? "Order placed" : STEP_LABEL[g.order.status]}. About ${g.order.minutes} min to go.`}

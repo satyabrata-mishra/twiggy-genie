@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import type { ProfileData } from "@/lib/auth/profile";
 import { generateToken, hashToken, randomId } from "@/lib/auth/tokens";
 import { getDb, type DB } from "@/lib/db";
@@ -9,8 +9,9 @@ import { getDish, getMenu, getRestaurant, loadCatalogue, restaurantOpen } from "
 import { avoiding, policyOf, type Actor } from "./context";
 import { CommerceError } from "./errors";
 import { defaultGroupName, firstName } from "./group-name";
+import { canDelete, isLive, type GroupState, type GroupSummary } from "./group-state";
 import { orderView, placeOrder, previewOrder, type PlaceOrderInput } from "./orders";
-import { minutesLeft } from "./status";
+import { deriveStatus, minutesLeft } from "./status";
 
 /**
  * Group orders: friends add dishes from a shared link, and the host orders for everyone.
@@ -33,7 +34,7 @@ type Group = typeof groups.$inferSelect;
 /** Who is asking: a signed-in user (the host), or a friend with the token they got on joining. */
 export type Visitor = { userId?: string | null; token?: string | null };
 
-const notFound = () => new CommerceError("NOT_FOUND", "This group order doesn't exist. Check the link.");
+const notFound = () => new CommerceError("NOT_FOUND", "This group order doesn't exist, or the host deleted it.");
 
 async function load(db: DB | Tx, id: string, lock = false) {
   const query = db.select().from(groups).where(eq(groups.id, id));
@@ -82,7 +83,13 @@ const removedBy = ({ removed }: Pick<Loaded, "removed">, token?: string | null) 
 const isLocked = (g: Group, now: Date) => !!g.lockedAt && now.getTime() - g.lockedAt.getTime() < LOCK_MS;
 
 /** Past the host's extra time too. Nothing can be done with the group any more. */
-const hasEnded = (g: Group, now: Date) => g.expiresAt.getTime() + HOST_EXTRA_MINUTES * MINUTE <= now.getTime();
+const endOf = (g: Group) => g.expiresAt.getTime() + HOST_EXTRA_MINUTES * MINUTE;
+const hasEnded = (g: Group, now: Date) => endOf(g) <= now.getTime();
+
+/** `order`: one that wasn't cancelled. */
+const stateOf = (g: Group, order: object | undefined, now: Date): GroupState => (order ? "ordered" : hasEnded(g, now) ? "ended" : isLocked(g, now) ? "placing" : g.expiresAt <= now ? "time_up" : "open");
+/** Seconds, not a clock time: a phone set to the wrong time still counts down with everyone else. */
+const secondsUntil = (time: number, now: Date) => Math.max(0, Math.ceil((time - now.getTime()) / 1000));
 
 function requireOpen({ group, order }: Loaded, v: Visitor, now: Date) {
   if (order) throw new CommerceError("GROUP_CLOSED", "This group order has already been placed.");
@@ -122,7 +129,10 @@ function merged(items: Loaded["items"]) {
   return [...lines].map(([dishId, quantity]) => ({ dishId, quantity }));
 }
 
-/** Any earlier group of this host ends. Dishes already in their cart come along if they are from this restaurant. */
+/**
+ * A host can have several groups at once. Dishes already in their cart come along if they are from
+ * this restaurant, but only into the first: once a group is reviewed, that cart has its friends' dishes.
+ */
 export async function startGroup(host: Actor, hostName: string, input: { restaurant_id: string; budget: number; minutes: number; mode?: GroupMode; name?: string }, now = new Date()): Promise<{ id: string }> {
   const r = await getRestaurant(input.restaurant_id);
   requireDelivers(r, host.profile.city);
@@ -132,11 +142,15 @@ export async function startGroup(host: Actor, hostName: string, input: { restaur
   const id = randomId("grp", 15);
   const db = await getDb();
   await db.transaction(async (tx) => {
-    const over = new Date(now.getTime() - HOST_EXTRA_MINUTES * MINUTE);
-    await tx.update(groups).set({ expiresAt: over }).where(and(eq(groups.hostId, host.userId), gt(groups.expiresAt, over)));
+    const others = await tx
+      .select({ cancelledAt: orders.cancelledAt, orderId: orders.id })
+      .from(groups)
+      .leftJoin(orders, eq(orders.previewId, groups.previewId))
+      .where(and(eq(groups.hostId, host.userId), gt(groups.expiresAt, new Date(now.getTime() - HOST_EXTRA_MINUTES * MINUTE))));
+    const another = others.some((o) => !o.orderId || o.cancelledAt);
     await tx.insert(groups).values({ id, hostId: host.userId, restaurantId: r.id, budget: input.budget, mode: input.mode ?? "individual", name: input.name ?? defaultGroupName(hostName, now), expiresAt: new Date(now.getTime() + input.minutes * MINUTE), createdAt: now });
     const [me] = await tx.insert(groupMembers).values({ groupId: id, userId: host.userId, name: firstName(hostName), diet: host.profile.diet, allergens: host.profile.allergens, createdAt: now }).returning();
-    const inCart = (await tx.select().from(cartItems).where(eq(cartItems.userId, host.userId))).filter((i) => {
+    const inCart = (another ? [] : await tx.select().from(cartItems).where(eq(cartItems.userId, host.userId))).filter((i) => {
       const d = cat.dishes.get(i.dishId);
       return d?.restaurantId === r.id && checkDish(policyOf(host), d).allowed;
     });
@@ -145,12 +159,41 @@ export async function startGroup(host: Actor, hostName: string, input: { restaur
   return { id };
 }
 
-/** The host's latest group that can still be ordered. */
-export async function openGroupOf(userId: string, now = new Date()): Promise<{ id: string; restaurant: string } | null> {
+const MAX_LISTED = 50;
+
+/** Every group this person started, the ones they can still order first, then the newest. */
+export async function groupsOf(userId: string, now = new Date()): Promise<GroupSummary[]> {
   const db = await getDb();
-  const [g] = await db.select().from(groups).where(and(eq(groups.hostId, userId), gt(groups.expiresAt, new Date(now.getTime() - HOST_EXTRA_MINUTES * MINUTE)))).orderBy(desc(groups.createdAt)).limit(1);
-  if (!g || (await load(db, g.id)).order) return null;
-  return { id: g.id, restaurant: (await getRestaurant(g.restaurantId)).name };
+  const mine = await db.select().from(groups).where(eq(groups.hostId, userId)).orderBy(desc(groups.createdAt)).limit(MAX_LISTED);
+  if (!mine.length) return [];
+  const previews = mine.flatMap((g) => g.previewId ?? []);
+  const [host, cat, members, items, placed] = await Promise.all([
+    db.select({ name: users.name }).from(users).where(eq(users.id, userId)),
+    loadCatalogue(),
+    db.select({ groupId: groupMembers.groupId }).from(groupMembers).where(and(inArray(groupMembers.groupId, mine.map((g) => g.id)), isNull(groupMembers.removedAt))),
+    db.select({ groupId: groupMembers.groupId, dishId: groupItems.dishId, quantity: groupItems.quantity }).from(groupItems).innerJoin(groupMembers, eq(groupItems.memberId, groupMembers.id)).where(inArray(groupMembers.groupId, mine.map((g) => g.id))),
+    previews.length ? db.select().from(orders).where(inArray(orders.previewId, previews)) : [],
+  ]);
+  const all = await Promise.all(
+    mine.map(async (g) => {
+      const latest = placed.find((o) => o.previewId === g.previewId);
+      const order = latest?.cancelledAt ? undefined : latest;
+      return {
+        id: g.id,
+        name: g.name ?? defaultGroupName(host[0].name, g.createdAt),
+        restaurant: (await getRestaurant(g.restaurantId)).name,
+        people: members.filter((m) => m.groupId === g.id).length,
+        total: order?.total ?? items.filter((i) => i.groupId === g.id).reduce((s, i) => s + (cat.dishes.get(i.dishId)?.price ?? 0) * i.quantity, 0),
+        state: stateOf(g, order, now),
+        seconds_left: secondsUntil(g.expiresAt.getTime(), now),
+        order_seconds_left: secondsUntil(endOf(g), now),
+        order_status: order ? deriveStatus(order, now) : null,
+        cancelled: !!latest?.cancelledAt,
+        created_at: g.createdAt.toISOString(),
+      };
+    }),
+  );
+  return [...all.filter(isLive), ...all.filter((g) => !isLive(g))];
 }
 
 /** Returns the friend's token. Like every other token, only its hash is stored. */
@@ -262,6 +305,17 @@ export async function closeGroup(id: string, v: Visitor, now = new Date()) {
   });
 }
 
+/** For good, with everyone's names, food rules and dishes. An order made from it stays in the host's orders. */
+export async function deleteGroup(id: string, v: Visitor, now = new Date()) {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const g = await load(tx, id, true);
+    requireHost(g, v);
+    if (!canDelete({ state: stateOf(g.group, g.order, now), order_status: g.order ? deriveStatus(g.order, now) : null })) throw new CommerceError("GROUP_CLOSED", "This order is on its way. You can delete the group after it's delivered.");
+    await tx.delete(groups).where(eq(groups.id, id));
+  });
+}
+
 /** Puts everyone's dishes in the host's cart, replacing what was there, and previews it like any other order. */
 export async function previewGroup(id: string, v: Visitor, now = new Date()) {
   const db = await getDb();
@@ -303,8 +357,12 @@ export async function placeGroupOrder(id: string, v: Visitor, { avoid_allergens,
   });
   try {
     const preview = await db.query.orderPreviews.findFirst({ where: eq(orderPreviews.id, input.confirmation_id) });
-    if (preview?.cartHash !== hash) throw new CommerceError("CART_CHANGED", "Someone changed their dishes. Review the order again.");
-    return await placeOrder(actor, input, now);
+    if (preview?.cartHash !== hash) throw new CommerceError("GROUP_CHANGED", "Someone changed their dishes. Review the order again.");
+    return await placeOrder(actor, input, now).catch((e) => {
+      // All the host's groups are reviewed in their one cart. Another group's dishes can't end up in this order, but say what happened.
+      if (e instanceof CommerceError && (e.code === "CART_CHANGED" || e.code === "CART_EMPTY")) throw new CommerceError("GROUP_CHANGED", "Your cart changed after this review, maybe because you reviewed another group. Review this order again.");
+      throw e;
+    });
   } finally {
     // Only our own lock. If this took over a minute, a newer attempt may hold it by now.
     await db.update(groups).set({ lockedAt: null }).where(and(eq(groups.id, id), eq(groups.lockedAt, now)));
@@ -320,9 +378,8 @@ export async function viewGroup(id: string, v: Visitor, now = new Date()) {
   const r = await getRestaurant(group.restaurantId);
   const me = memberOf(g, v);
   const [host] = await db.select({ name: users.name }).from(users).where(eq(users.id, group.hostId));
-  const state: "open" | "time_up" | "placing" | "ordered" | "ended" = order ? "ordered" : hasEnded(group, now) ? "ended" : isLocked(group, now) ? "placing" : group.expiresAt <= now ? "time_up" : "open";
-  // Seconds, not a clock time: a phone set to the wrong time still counts down with everyone else.
-  const seconds_left = Math.max(0, Math.ceil((group.expiresAt.getTime() - now.getTime()) / 1000));
+  const state = stateOf(group, order, now);
+  const seconds_left = secondsUntil(group.expiresAt.getTime(), now);
   const base = { id, name: group.name ?? defaultGroupName(host.name, group.createdAt), state, seconds_left, can_extend: canExtend(group, now), host: firstName(host.name), restaurant: { restaurant_id: r.id, name: r.name, cuisine: r.cuisine, rating: r.rating }, full: members.length >= MAX_MEMBERS, mode: group.mode };
   const out = me ? undefined : removedBy(g, v.token);
   if (!me) return { ...base, you: null, removed: out ? { note: out.removedNote ?? "" } : null };

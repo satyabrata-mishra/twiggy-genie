@@ -1,20 +1,22 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { isLive, type GroupSummary } from "@/lib/commerce/group-state";
 import type { GroupMode } from "@/lib/db/schema";
 import { api } from "./api";
 import { card, GroupFrame } from "./group-frame";
 import { ModeChoice } from "./group-mode";
+import { MyGroups, useMyGroups } from "./my-groups";
 import { chip, inputCls } from "./profile-fields";
 import { btn, errorBox, warnBox } from "./ui";
 
 type Place = { id: string; name: string; cuisine: string; rating: number; note: string | null };
-type Props = { name: string; minutes: { min: number; max: number }; places: Place[]; city: string; budget: number; cart: { restaurant: string; items: number } | null; open: { id: string; restaurant: string } | null };
+type Props = { name: string; minutes: { min: number; max: number }; places: Place[]; city: string; budget: number; cart: { restaurant: string; items: number } | null; groups: GroupSummary[] };
 
-export function StartGroup({ name: suggested, minutes, places, city, budget, cart, open }: Props) {
+export function StartGroup({ name: suggested, minutes, places, city, budget, cart, groups: initial }: Props) {
   const router = useRouter();
+  const { groups, onDeleted } = useMyGroups(initial);
   const [name, setName] = useState(suggested);
   const [place, setPlace] = useState(places.find((p) => p.id === cart?.restaurant)?.id ?? places[0]?.id ?? "");
   const [limit, setLimit] = useState(String(budget));
@@ -38,21 +40,14 @@ export function StartGroup({ name: suggested, minutes, places, city, budget, car
   }
 
   return (
-    <GroupFrame back>
+    <GroupFrame back="chat">
       <main className="mx-auto max-w-xl">
         <h1 className="mt-6 font-display text-title text-balance">Order with friends</h1>
         <p className="mt-2 text-muted">Pick a restaurant and share the link. Friends add their own dishes without an account. Genie hides what they can&apos;t eat, and you place the order.</p>
-        {open && (
-          <p className={`mt-6 ${warnBox}`}>
-            You have an open group order at {open.restaurant}.{" "}
-            <Link href={`/group/${open.id}`} className="font-medium underline underline-offset-4">
-              Go back to it
-            </Link>
-            . Starting a new one ends it.
-          </p>
-        )}
+        <MyGroups groups={groups} onDeleted={onDeleted} />
+        {groups.length > 0 && <h2 className="mt-8 font-display text-heading">Start a new group</h2>}
         {places.length ? (
-          <form onSubmit={start} className={`mt-6 space-y-4 ${card}`}>
+          <form onSubmit={start} className={`${groups.length ? "mt-2" : "mt-6"} space-y-4 ${card}`}>
             <label className="block text-sm font-medium">
               Group name
               <input required maxLength={40} autoComplete="off" className={inputCls} value={name} onChange={(e) => setName(e.target.value)} />
@@ -92,7 +87,7 @@ export function StartGroup({ name: suggested, minutes, places, city, budget, car
             </fieldset>
             {cart && (
               <p className="text-sm text-muted">
-                {cart.restaurant === place ? "The dishes in your cart come along." : "Your cart has dishes from another restaurant. They'll be replaced when you review the group order."}
+                {groups.some(isLive) ? "The dishes in your cart won't be added, because you have another group open. Reviewing a group order replaces them." : cart.restaurant === place ? "The dishes in your cart come along." : "Your cart has dishes from another restaurant. They'll be replaced when you review the group order."}
               </p>
             )}
             {error && (
