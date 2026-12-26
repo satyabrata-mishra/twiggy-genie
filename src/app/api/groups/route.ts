@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { currentUser } from "@/lib/auth/session";
+import { groupName } from "@/lib/commerce/group-name";
 import { GROUP_MINUTES, openGroupOf, startGroup } from "@/lib/commerce/groups";
 import { GROUP_MODES } from "@/lib/db/schema";
 import { errorJson, handleError, json } from "@/lib/http";
@@ -8,7 +9,7 @@ import { limit } from "@/lib/rate-limit";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const input = z.object({ restaurant_id: z.string().min(1).max(20), budget: z.number().int().positive().max(100_000), minutes: z.number().int().min(GROUP_MINUTES.min).max(GROUP_MINUTES.max), mode: z.enum(GROUP_MODES).optional() });
+const input = z.object({ restaurant_id: z.string().min(1).max(20), budget: z.number().int().positive().max(100_000), minutes: z.number().int().min(GROUP_MINUTES.min).max(GROUP_MINUTES.max), mode: z.enum(GROUP_MODES).optional(), name: groupName.optional() });
 
 /** The host's group that is still open, if any. */
 export async function GET() {

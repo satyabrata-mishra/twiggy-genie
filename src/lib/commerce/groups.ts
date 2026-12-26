@@ -8,6 +8,7 @@ import { cartHash, lockCart, requireDelivers } from "./cart";
 import { getDish, getMenu, getRestaurant, loadCatalogue, restaurantOpen } from "./catalogue";
 import { avoiding, policyOf, type Actor } from "./context";
 import { CommerceError } from "./errors";
+import { defaultGroupName, firstName } from "./group-name";
 import { orderView, placeOrder, previewOrder, type PlaceOrderInput } from "./orders";
 import { minutesLeft } from "./status";
 
@@ -31,9 +32,6 @@ type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
 type Group = typeof groups.$inferSelect;
 /** Who is asking: a signed-in user (the host), or a friend with the token they got on joining. */
 export type Visitor = { userId?: string | null; token?: string | null };
-
-/** Friends see the host's first name. A full name can say more, like the demo accounts' do. */
-const firstName = (name: string) => name.trim().split(/\s+/)[0].slice(0, 30);
 
 const notFound = () => new CommerceError("NOT_FOUND", "This group order doesn't exist. Check the link.");
 
@@ -122,7 +120,7 @@ function merged(items: Loaded["items"]) {
 }
 
 /** Any earlier group of this host ends. Dishes already in their cart come along if they are from this restaurant. */
-export async function startGroup(host: Actor, name: string, input: { restaurant_id: string; budget: number; minutes: number; mode?: GroupMode }, now = new Date()): Promise<{ id: string }> {
+export async function startGroup(host: Actor, hostName: string, input: { restaurant_id: string; budget: number; minutes: number; mode?: GroupMode; name?: string }, now = new Date()): Promise<{ id: string }> {
   const r = await getRestaurant(input.restaurant_id);
   requireDelivers(r, host.profile.city);
   const open = restaurantOpen(r, now);
@@ -133,8 +131,8 @@ export async function startGroup(host: Actor, name: string, input: { restaurant_
   await db.transaction(async (tx) => {
     const over = new Date(now.getTime() - HOST_EXTRA_MINUTES * MINUTE);
     await tx.update(groups).set({ expiresAt: over }).where(and(eq(groups.hostId, host.userId), gt(groups.expiresAt, over)));
-    await tx.insert(groups).values({ id, hostId: host.userId, restaurantId: r.id, budget: input.budget, mode: input.mode ?? "individual", expiresAt: new Date(now.getTime() + input.minutes * MINUTE), createdAt: now });
-    const [me] = await tx.insert(groupMembers).values({ groupId: id, userId: host.userId, name: firstName(name), diet: host.profile.diet, allergens: host.profile.allergens, createdAt: now }).returning();
+    await tx.insert(groups).values({ id, hostId: host.userId, restaurantId: r.id, budget: input.budget, mode: input.mode ?? "individual", name: input.name ?? defaultGroupName(hostName, now), expiresAt: new Date(now.getTime() + input.minutes * MINUTE), createdAt: now });
+    const [me] = await tx.insert(groupMembers).values({ groupId: id, userId: host.userId, name: firstName(hostName), diet: host.profile.diet, allergens: host.profile.allergens, createdAt: now }).returning();
     const inCart = (await tx.select().from(cartItems).where(eq(cartItems.userId, host.userId))).filter((i) => {
       const d = cat.dishes.get(i.dishId);
       return d?.restaurantId === r.id && checkDish(policyOf(host), d).allowed;
@@ -216,6 +214,16 @@ export async function setGroupMode(id: string, v: Visitor, mode: GroupMode, now 
     requireHost(g, v);
     requireOpen(g, v, now);
     await tx.update(groups).set({ mode }).where(eq(groups.id, id));
+  });
+}
+
+export async function renameGroup(id: string, v: Visitor, name: string, now = new Date()) {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const g = await load(tx, id, true);
+    requireHost(g, v);
+    requireOpen(g, v, now);
+    await tx.update(groups).set({ name }).where(eq(groups.id, id));
   });
 }
 
@@ -307,7 +315,7 @@ export async function viewGroup(id: string, v: Visitor, now = new Date()) {
   const state: "open" | "time_up" | "placing" | "ordered" | "ended" = order ? "ordered" : hasEnded(group, now) ? "ended" : isLocked(group, now) ? "placing" : group.expiresAt <= now ? "time_up" : "open";
   // Seconds, not a clock time: a phone set to the wrong time still counts down with everyone else.
   const seconds_left = Math.max(0, Math.ceil((group.expiresAt.getTime() - now.getTime()) / 1000));
-  const base = { id, state, seconds_left, can_extend: canExtend(group, now), host: firstName(host.name), restaurant: { restaurant_id: r.id, name: r.name, cuisine: r.cuisine, rating: r.rating }, full: members.length >= MAX_MEMBERS, mode: group.mode };
+  const base = { id, name: group.name ?? defaultGroupName(host.name, group.createdAt), state, seconds_left, can_extend: canExtend(group, now), host: firstName(host.name), restaurant: { restaurant_id: r.id, name: r.name, cuisine: r.cuisine, rating: r.rating }, full: members.length >= MAX_MEMBERS, mode: group.mode };
   if (!me) return { ...base, you: null };
 
   const rules = await groupRules(db, g);

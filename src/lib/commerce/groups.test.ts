@@ -7,7 +7,8 @@ import { getDb } from "@/lib/db";
 import { groupMembers, groups } from "@/lib/db/schema";
 import { addToCart, cancelOrder, listOrders, previewOrder, searchRestaurants, viewCart, type Actor } from "@/lib/commerce";
 import { REOPEN_MINUTES } from "./reopen-group";
-import { closeGroup, extendGroup, GROUP_MINUTES, HOST_EXTRA_MINUTES, joinGroup, MAX_MEMBERS, openGroupOf, placeGroupOrder, previewGroup, removeMember, setGroupItem, setGroupMode, startGroup, viewGroup, type JoinedGroup, type Visitor } from "./groups";
+import { defaultGroupName, groupName, MAX_GROUP_NAME } from "./group-name";
+import { closeGroup, extendGroup, GROUP_MINUTES, HOST_EXTRA_MINUTES, joinGroup, MAX_MEMBERS, openGroupOf, placeGroupOrder, previewGroup, removeMember, renameGroup, setGroupItem, setGroupMode, startGroup, viewGroup, type JoinedGroup, type Visitor } from "./groups";
 
 /** Runs just before an order is placed, to act as something happening meanwhile. */
 const meanwhile = vi.hoisted(() => ({ run: async () => {} }));
@@ -170,6 +171,39 @@ describe("individual plates", () => {
     const { confirmation_id } = await previewGroup(g.id, g.host);
     await placeGroupOrder(g.id, g.host, { confirmation_id });
     await expect(setGroupMode(g.id, g.host, "shared")).rejects.toMatchObject({ code: "GROUP_CLOSED" });
+  });
+});
+
+describe("the group name", () => {
+  it.each([
+    ["2026-12-26T03:00:00Z", "Breakfast"], // 08:30 in India
+    ["2026-12-26T07:30:00Z", "Lunch"],
+    ["2026-12-26T11:45:00Z", "Snacks"],
+    ["2026-12-26T14:30:00Z", "Dinner"],
+    ["2026-12-26T19:30:00Z", "Late-night snacks"],
+  ])("at %s starts with %s", (t, meal) => expect(defaultGroupName("Kavya (shellfish allergy)", new Date(t))).toBe(`${meal} from Kavya`));
+
+  it("is seen by everyone with the link, and only the host can change it, until the order is placed", async () => {
+    const g = await setup();
+    const ravi = await g.join("Ravi");
+    expect((await viewGroup(g.id, {})).name).toMatch(/ from Asha$/);
+    await expect(renameGroup(g.id, ravi, "Mine")).rejects.toMatchObject({ code: "NOT_ALLOWED" });
+    await renameGroup(g.id, g.host, "Office party");
+    for (const v of [{}, ravi, g.host]) expect((await viewGroup(g.id, v)).name).toBe("Office party");
+    await setGroupItem(g.id, ravi, { dish_id: g.plain.id, quantity: 1 });
+    await placeGroupOrder(g.id, g.host, await previewGroup(g.id, g.host));
+    await expect(renameGroup(g.id, g.host, "Too late")).rejects.toMatchObject({ code: "GROUP_CLOSED" });
+    const named = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: 10, name: "Movie night" });
+    expect((await viewGroup(named.id, {})).name).toBe("Movie night");
+    await (await getDb()).update(groups).set({ name: null }).where(eq(groups.id, named.id)); // from before groups had names
+    expect((await viewGroup(named.id, {})).name).toMatch(/ from /);
+  });
+
+  it("is tidied, and can't be empty, invisible or too long", () => {
+    expect(groupName.parse("  Diwali \n dinner 🎉 ")).toBe("Diwali dinner 🎉");
+    expect(groupName.parse("दोस्तों का लंच")).toBe("दोस्तों का लंच");
+    for (const bad of ["", "   ", "\u200b\u202e", "x".repeat(MAX_GROUP_NAME + 1)]) expect(groupName.safeParse(bad).success).toBe(false);
+    expect(defaultGroupName("x".repeat(80)).length).toBeLessThanOrEqual(MAX_GROUP_NAME);
   });
 });
 

@@ -12,6 +12,7 @@ const icon = (shape: ReactNode) =>
 
 export const Check = icon(<path d="M20 6 9 17l-5-5" />);
 export const Cross = icon(<path d="M18 6 6 18M6 6l12 12" />);
+export const Pencil = icon(<path d="M21.2 6.8a1 1 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8L2 21.4a.5.5 0 0 0 .6.6L7 20.7a2 2 0 0 0 .8-.5zM15 5l4 4" />);
 export const Plus = icon(<path d="M5 12h14M12 5v14" />);
 export const Minus = icon(<path d="M5 12h14" />);
 export const ChevronRight = icon(<path d="m9 18 6-6-6-6" />);

@@ -11,10 +11,11 @@ import { chip, inputCls } from "./profile-fields";
 import { btn, errorBox, warnBox } from "./ui";
 
 type Place = { id: string; name: string; cuisine: string; rating: number; note: string | null };
-type Props = { minutes: { min: number; max: number }; places: Place[]; city: string; budget: number; cart: { restaurant: string; items: number } | null; open: { id: string; restaurant: string } | null };
+type Props = { name: string; minutes: { min: number; max: number }; places: Place[]; city: string; budget: number; cart: { restaurant: string; items: number } | null; open: { id: string; restaurant: string } | null };
 
-export function StartGroup({ minutes, places, city, budget, cart, open }: Props) {
+export function StartGroup({ name: suggested, minutes, places, city, budget, cart, open }: Props) {
   const router = useRouter();
+  const [name, setName] = useState(suggested);
   const [place, setPlace] = useState(places.find((p) => p.id === cart?.restaurant)?.id ?? places[0]?.id ?? "");
   const [limit, setLimit] = useState(String(budget));
   const [time, setTime] = useState("5");
@@ -28,7 +29,7 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
     setBusy(true);
     setError(null);
     try {
-      const { id } = await api<{ id: string }>("/api/groups", { method: "POST", body: { restaurant_id: place, budget: Number(limit), minutes: Number(time), mode } });
+      const { id } = await api<{ id: string }>("/api/groups", { method: "POST", body: { restaurant_id: place, budget: Number(limit), minutes: Number(time), mode, name } });
       router.push(`/group/${id}`);
     } catch (err) {
       setError((err as Error).message);
@@ -52,6 +53,11 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
         )}
         {places.length ? (
           <form onSubmit={start} className={`mt-6 space-y-4 ${card}`}>
+            <label className="block text-sm font-medium">
+              Group name
+              <input required maxLength={40} autoComplete="off" className={inputCls} value={name} onChange={(e) => setName(e.target.value)} />
+              <span className="mt-1 block font-normal text-muted">Everyone with the link sees it.</span>
+            </label>
             <label className="block text-sm font-medium">
               Restaurant in {city}
               <select className={inputCls} value={place} onChange={(e) => setPlace(e.target.value)}>

@@ -9,7 +9,7 @@ import type { Preview } from "./confirmation";
 import { foodRules } from "./food-rules";
 import { card, GroupFrame } from "./group-frame";
 import { ModeChoice, MODES } from "./group-mode";
-import { Check, Minus, Plus, Star } from "./icons";
+import { Check, Minus, Pencil, Plus, Star } from "./icons";
 import { STEP_LABEL } from "./order-view";
 import { ALLERGY_ERROR, FoodFields, inputCls } from "./profile-fields";
 import { Spinner } from "./spinner";
@@ -176,9 +176,9 @@ function Join({ group, me, busy, problem, onJoin }: { group: GroupView; me: Me; 
   }
   return (
     <main className="mx-auto max-w-xl">
-      <h1 className="mt-6 font-display text-title text-balance">Order with {group.host}</h1>
+      <h1 className="mt-6 font-display text-title text-balance break-words">{group.name}</h1>
       <p className="mt-2 text-muted">
-        From {group.restaurant.name} · {group.restaurant.cuisine}
+        Order with {group.host} from {group.restaurant.name} · {group.restaurant.cuisine}
       </p>
       {over ? (
         <p className={`mt-6 ${warnBox}`}>{group.state === "ordered" ? "This group order has already been placed." : group.full ? "This group is full." : group.state === "time_up" ? "This link is closed. The host can open it again." : "This group order isn't taking new people. Ask the host for a new link."}</p>
@@ -239,9 +239,9 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_24rem]">
       {question && <ConfirmDialog {...question} onClose={() => setQuestion(null)} />}
       <div className="lg:col-start-1">
-        <h1 className="mt-2 font-display text-title text-balance">{host ? "Your group order" : `Ordering with ${g.host}`}</h1>
+        <GroupName name={g.name} editable={host && active} busy={busy} onSave={(name) => act("/name", "PUT", { name })} />
         <p className="mt-1 text-muted">
-          {g.restaurant.name} · {g.restaurant.cuisine}
+          {host ? "Your group order" : `Ordering with ${g.host}`} · {g.restaurant.name} · {g.restaurant.cuisine}
         </p>
         {g.state === "ordered" && g.order && (
           <p role="status" className={`mt-4 ${card} font-medium`}>
@@ -394,6 +394,53 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
         </section>
       )}
     </div>
+  );
+}
+
+/** The page's title. The host can change it until the order is placed. */
+function GroupName({ name, editable, busy, onSave }: { name: string; editable: boolean; busy: boolean; onSave: (name: string) => Promise<void> }) {
+  const [draft, setDraft] = useState<string | null>(null); // null: not editing
+  const edit = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setDraft(null);
+    setTimeout(() => edit.current?.focus()); // the button is back after this render
+  };
+  if (draft === null || !editable) {
+    return (
+      <div className="mt-2 flex items-start gap-1">
+        <h1 className="min-w-0 font-display text-title text-balance break-words">{name}</h1>
+        {editable && (
+          <button ref={edit} type="button" aria-label="Rename the group" onClick={() => setDraft(name)} className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:text-ink">
+            <Pencil />
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <form
+      className="mt-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (draft.trim() !== name) await onSave(draft);
+        close();
+      }}
+      onKeyDown={(e) => e.key === "Escape" && close()}
+    >
+      <h1 className="sr-only">{name}</h1>
+      <label className="block text-sm font-medium">
+        Group name
+        <input autoFocus required pattern=".*\S.*" title="Type a name" maxLength={40} autoComplete="off" onFocus={(e) => e.target.select()} className={inputCls} value={draft} onChange={(e) => setDraft(e.target.value)} />
+      </label>
+      <div className="mt-2 flex gap-2">
+        <button disabled={busy} className={btn.primary}>
+          Save name
+        </button>
+        <button type="button" onClick={close} className={btn.quiet}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 

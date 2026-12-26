@@ -211,6 +211,8 @@ export const groups = pgTable(
       .notNull()
       .references(() => restaurants.id),
     budget: integer("budget").notNull(),
+    /** Null for groups from before they had one: those show the default name. */
+    name: text("name"),
     /** Groups from before there was a choice promised food that is safe for everyone. */
     mode: text("mode").$type<GroupMode>().notNull().default("shared"),
     /** The host's latest summary. The group is ordered while an order exists for it that isn't cancelled. */

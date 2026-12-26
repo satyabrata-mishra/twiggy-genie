@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 592 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 599 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -281,6 +281,7 @@ These are public demo accounts, created by `npm run db:setup`.
 
 Log in, choose **Order with friends**, pick a restaurant and share the link. Friends open it without an account, give their name, diet and allergies, and add dishes. To try it alone, open the link in a private window.
 
+- **Group name:** starts as the meal and the host's first name, like "Lunch from Asha", by the time in India. Everyone with the link sees it, and the host can change it until the order is placed.
 - **Two modes, switched by the host:**
   - **Individual plates** (the default): each person's menu hides only what *they* can't have, so one allergy doesn't change anyone else's menu. Every dish is checked for the person who picked it, so check before you share food.
   - **Shared table:** the group's food rules are combined (strictest diet, all allergies), and everyone sees only dishes that fit. So one vegetarian makes the whole order vegetarian, because the food is shared.
