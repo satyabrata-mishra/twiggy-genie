@@ -15,6 +15,7 @@ export const Cross = icon(<path d="M18 6 6 18M6 6l12 12" />);
 export const Plus = icon(<path d="M5 12h14M12 5v14" />);
 export const Minus = icon(<path d="M5 12h14" />);
 export const ChevronRight = icon(<path d="m9 18 6-6-6-6" />);
+export const ArrowLeft = icon(<path d="m12 19-7-7 7-7M19 12H5" />);
 export const ArrowUp = icon(<path d="m5 12 7-7 7 7M12 19V5" />);
 export const Star = icon(<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2L5.8 21 7 14.2 2 9.3l6.9-1z" />);
 export const Stop = icon(<rect x="6" y="6" width="12" height="12" rx="2" />);

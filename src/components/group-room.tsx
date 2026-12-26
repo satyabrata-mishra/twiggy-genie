@@ -78,7 +78,7 @@ export function GroupRoom({ id, me }: { id: string; me: Me }) {
   );
   if (!group) {
     return (
-      <GroupFrame>
+      <GroupFrame back={!!me}>
         <main className="mx-auto max-w-xl">
           <h1 className="mt-6 font-display text-title">Group order</h1>
           {problem || <p className="py-12 text-center text-leaf"><Spinner label="Loading the group order" className="size-8" /></p>}
@@ -87,7 +87,7 @@ export function GroupRoom({ id, me }: { id: string; me: Me }) {
     );
   }
   return (
-    <GroupFrame>
+    <GroupFrame back={!!me}>
       <TimeLeft group={group} busy={busy} onExtend={() => act("/extend", "POST")} />
       {group.you ? (
         <Room group={group as JoinedGroup} url={url} busy={busy} problem={problem} act={act} load={load} />

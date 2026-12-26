@@ -34,7 +34,7 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
   }
 
   return (
-    <GroupFrame>
+    <GroupFrame back>
       <main className="mx-auto max-w-xl">
         <h1 className="mt-6 font-display text-title text-balance">Order with friends</h1>
         <p className="mt-2 text-muted">Pick a restaurant and share the link. Friends add their own dishes without an account. Genie only shows food that&apos;s safe for everyone, and you place the order.</p>
