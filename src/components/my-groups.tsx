@@ -73,12 +73,14 @@ export function MyGroups({ groups, onDeleted }: { groups: GroupSummary[]; onDele
       )}
       {asking && (
         <ConfirmDialog
+          key={asking.id}
           title={`Delete “${asking.name}”?`}
           text={`${isLive(asking) ? "It's still open. The link stops working and everyone's dishes are lost." : "It disappears from your list, and the link stops working."} ${asking.state === "ordered" ? "The order stays in your earlier orders. " : ""}This can't be undone.`}
           yes="Delete"
           no="Keep it"
           onYes={() => void remove(asking)}
-          onClose={() => setAsking(null)}
+          // A closed dialog says so a moment later. By then the next question may be open, and that one has to stay.
+          onClose={() => setAsking((now) => (now === asking ? null : now))}
         />
       )}
       <ul className="mt-2 space-y-2">
