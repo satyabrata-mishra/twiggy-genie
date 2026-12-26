@@ -317,4 +317,27 @@ A group has room for 12 people. The code is in `src/lib/commerce/groups.ts`.
 
 ## AI usage log
 
-- Planning, architecture and code were written with Claude Code (Claude Opus 5.5). I review and test every change; tests live next to the code (`*.test.ts`).
+I built this with a lot of help from AI. Claude Code (Claude Opus 5.5 and 5.6) wrote nearly all of the code, tests and docs, and it drafted this log from the project's history. I decided what to build, tried it out, ran the evals and deployed it. Every commit is mine: I told Claude on day one never to commit.
+
+**How we worked.** I gave Claude the brief and asked for a plan before any code. Once I approved it, we built one piece at a time. After that, many changes started with something I noticed in the app, an eval log I pasted in, or feedback from an outside review.
+
+| Day | What AI helped with | What I decided or did |
+|---|---|---|
+| 21 Dec | Plan, database, commerce API, the 8 MCP tools | Approved the plan and took over all commits |
+| 22 Dec | Genie's chat, evals, tracking, voice, Hinglish | Stayed on Groq's free tier, and kept the opening-hours check off so the app isn't empty at night |
+| 23 Dec | Deployment setup, UI redesign, fixes from the first full eval | Set up Vercel and Neon, ran the evals, and gave local and production separate Groq keys so testing can't use up the live app's quota |
+| 24 Dec | Fixes for eval failures and review findings | Ran the second full eval and brought in the review feedback |
+| 25 Dec | Group orders, order again, saved chats | Asked for one countdown that everyone in a group sees, voice that stops when you stop talking, and a check before actions like logging out |
+| 26 Dec | Group order changes, phone fixes | Changed how group food rules work (below), shortened the timer, and asked for group names, removing people and running several groups |
+
+**Where I changed the direction.** The first version of group orders hid a dish from everyone if one person was allergic to it. That felt wrong to me: my allergy shouldn't shrink your menu. Now each person sees what's safe for them, and the host can switch to a shared table, where everyone's rules apply together.
+
+**Where AI got it wrong.**
+
+- An example id in our own prompt got copied into a request, and in an eval Genie ordered 10 dosas from Bengaluru to Pune. We removed the examples, and the server now refuses restaurants in other cities.
+- The 25 Dec eval printed 31/31. Reading the transcripts showed two wrong answers that the scorer, also written with AI, had passed. We fixed the scorer and reported 29/31.
+- When a dialog closed late, it could also close the next one, so a second quick delete did nothing. The unit tests didn't catch it. Testing on the live site did.
+
+**What I took from it.** A prompt is a request, not a safety rule. The model sometimes ignores it, so allergies, budgets and confirmations are checked in code. A passing score isn't proof either, so the transcripts need reading too.
+
+**AI inside the app.** Genie runs on `gpt-oss-120b` through Groq, with `gpt-oss-20b` and `qwen3.8-27b` as fallbacks. Voice messages are turned into text by `whisper-large-v3-turbo`. The MCP server doesn't call a model at all.
