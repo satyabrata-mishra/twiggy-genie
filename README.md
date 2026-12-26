@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 583 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 584 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -286,7 +286,7 @@ Log in, choose **Order with friends**, pick a restaurant and share the link. Fri
 - **Who owes what:** each person's share is their own dishes. Delivery is free, so the shares add up to the total.
 - **Only the host orders:** with the same summary, confirmation id and second yes above ₹2,000 or the group's budget. If anyone changes a dish after the review, the host has to review again.
 - **Privacy:** friends see the combined rules, not whose they are, and never the address. In a group of two, that is easy to work out.
-- **Time limit:** the host chooses how long friends have, from 5 minutes to 6 hours, and can add 10 minutes. Everyone sees the same countdown, set by the server. When it ends, friends can't change anything and the host has 30 more minutes to review and order. Nothing is ordered by itself.
+- **Time limit:** the host chooses how long friends have, from 5 minutes to 6 hours, and can add 10 minutes or close the link at any moment. Everyone sees the same countdown, set by the server. When it ends or the host closes the link, friends can't change anything and the host has 30 more minutes to review and order. Nothing is ordered by itself. The host can also open the link again in that time.
 
 A group has room for 12 people. The code is in `src/lib/commerce/groups.ts`.
 

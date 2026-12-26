@@ -78,7 +78,7 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
                   minutes
                 </label>
               </div>
-              <p className="mt-2 text-sm text-muted">Everyone sees the same countdown. When it ends, friends can&apos;t change their dishes, and you review and place the order.</p>
+              <p className="mt-2 text-sm text-muted">Everyone sees the same countdown, and you can close the link sooner. When it ends, friends can&apos;t change their dishes, and you review and place the order.</p>
             </fieldset>
             {cart && (
               <p className="text-sm text-muted">

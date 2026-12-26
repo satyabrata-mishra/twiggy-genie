@@ -88,7 +88,7 @@ export function GroupRoom({ id, me }: { id: string; me: Me }) {
   }
   return (
     <GroupFrame back={!!me}>
-      <TimeLeft group={group} busy={busy} onExtend={() => act("/extend", "POST")} />
+      <TimeLeft group={group} busy={busy} onExtend={() => act("/extend", "POST")} onClose={() => act("/close", "POST")} />
       {group.you ? (
         <Room group={group as JoinedGroup} url={url} busy={busy} problem={problem} act={act} load={load} />
       ) : (
@@ -120,23 +120,36 @@ const clock = (s: number) => {
 };
 
 /** Stays at the top while the menu scrolls. */
-function TimeLeft({ group: g, busy, onExtend }: { group: GroupView; busy: boolean; onExtend: () => void }) {
+function TimeLeft({ group: g, busy, onExtend, onClose }: { group: GroupView; busy: boolean; onExtend: () => void; onClose: () => void }) {
+  const [question, setQuestion] = useState<Question | null>(null);
   const left = useSecondsLeft(g.seconds_left);
   if (g.state !== "open" && g.state !== "time_up") return null;
   const host = !!g.you?.is_host;
   const up = g.state === "time_up" || left === 0;
-  const text = !up ? "left to add dishes" : host ? "Time's up. Review and place the order." : `Time's up. ${g.host} is reviewing the order.`;
+  const text = host ? "Closed for friends. Review and place the order." : `Closed. ${g.host} is reviewing the order.`;
   return (
-    <div className={`sticky top-2 z-10 mb-4 shadow-overlay flex min-h-14 flex-wrap items-center justify-between gap-x-3 rounded-2xl border px-[min(1rem,5vw)] py-1 ${up || left <= 120 ? "border-warn bg-warn-soft text-warn" : "border-line bg-surface"}`}>
+    <div className={`sticky top-2 z-10 mb-4 shadow-overlay flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border px-[min(1rem,5vw)] py-1.5 ${up || left <= 120 ? "border-warn bg-warn-soft text-warn" : "border-line bg-surface"}`}>
       <p role="timer" className="flex items-baseline gap-2">
         {!up && <span className="font-display text-heading tabular-nums">{clock(left)}</span>}
-        <span className="text-sm">{text}</span>
+        <span className="text-sm">{up ? text : <>left<span className="max-sm:sr-only"> to add dishes</span></>}</span>
       </p>
       {host && (
-        <button disabled={busy} onClick={onExtend} className={btn.secondary}>
-          +10 min
-        </button>
+        <span className="flex gap-2">
+          {!up && (
+            <button
+              disabled={busy}
+              onClick={() => setQuestion({ title: "Close the link now?", text: "Friends can't join or change their dishes after this. You can still review the order, or open the link again.", yes: "Close link", no: "Keep it open", onYes: onClose })}
+              className={btn.secondary}
+            >
+              Close link
+            </button>
+          )}
+          <button disabled={busy} onClick={onExtend} className={btn.secondary}>
+            {up ? "Open for 10 min" : "+10 min"}
+          </button>
+        </span>
       )}
+      {question && <ConfirmDialog {...question} onClose={() => setQuestion(null)} />}
       <span role="status" className="sr-only">
         {up ? text : left <= 120 ? "Less than 2 minutes left to add dishes" : ""}
       </span>
@@ -163,7 +176,7 @@ function Join({ group, me, busy, problem, onJoin }: { group: GroupView; me: Me; 
         From {group.restaurant.name} · {group.restaurant.cuisine}
       </p>
       {over ? (
-        <p className={`mt-6 ${warnBox}`}>{group.state === "ordered" ? "This group order has already been placed." : group.full ? "This group is full." : group.state === "time_up" ? "It's too late to join. The host can give the group more time." : "This group order isn't taking new people. Ask the host for a new link."}</p>
+        <p className={`mt-6 ${warnBox}`}>{group.state === "ordered" ? "This group order has already been placed." : group.full ? "This group is full." : group.state === "time_up" ? "This link is closed. The host can open it again." : "This group order isn't taking new people. Ask the host for a new link."}</p>
       ) : (
         <form onSubmit={submit} className={`mt-6 space-y-4 ${card}`}>
           <label className="block text-sm font-medium">

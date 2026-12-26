@@ -68,7 +68,7 @@ const hasEnded = (g: Group, now: Date) => g.expiresAt.getTime() + HOST_EXTRA_MIN
 function requireOpen({ group, order }: Loaded, v: Visitor, now: Date) {
   if (order) throw new CommerceError("GROUP_CLOSED", "This group order has already been placed.");
   if (hasEnded(group, now)) throw new CommerceError("GROUP_CLOSED", "This group order has ended. Ask the host for a new link.");
-  if (group.expiresAt <= now && v.userId !== group.hostId) throw new CommerceError("GROUP_CLOSED", "Time is up for adding dishes. The host can give the group more time.");
+  if (group.expiresAt <= now && v.userId !== group.hostId) throw new CommerceError("GROUP_CLOSED", "This group order is closed for changes. The host can open it again.");
   if (isLocked(group, now)) throw new CommerceError("GROUP_CLOSED", "The host is placing this order right now.");
 }
 function requireHost({ group }: Loaded, v: Visitor) {
@@ -188,6 +188,17 @@ export async function extendGroup(id: string, v: Visitor, now = new Date()) {
     const ends = Math.max(g.group.expiresAt.getTime(), now.getTime()) + EXTEND_MINUTES * MINUTE;
     if (ends > now.getTime() + GROUP_MINUTES.max * MINUTE) throw new CommerceError("INVALID_INPUT", `A group order can stay open for at most ${GROUP_MINUTES.max / 60} hours.`);
     await tx.update(groups).set({ expiresAt: new Date(ends) }).where(eq(groups.id, id));
+  });
+}
+
+/** The host doesn't have to wait for the timer. Same as the time running out: friends can't join or change anything, and the host reviews and orders. */
+export async function closeGroup(id: string, v: Visitor, now = new Date()) {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const g = await load(tx, id, true);
+    requireHost(g, v);
+    requireOpen(g, v, now);
+    if (g.group.expiresAt > now) await tx.update(groups).set({ expiresAt: now }).where(eq(groups.id, id)); // already closed: the host's own time must not start over
   });
 }
 

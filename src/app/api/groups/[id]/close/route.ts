@@ -1,0 +1,11 @@
+import { closeGroup, viewGroup } from "@/lib/commerce/groups";
+import { withVisitor, type GroupContext } from "@/lib/group-http";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export const POST = (_req: Request, ctx: GroupContext) =>
+  withVisitor(ctx, async (id, visitor) => {
+    await closeGroup(id, visitor);
+    return viewGroup(id, visitor);
+  });

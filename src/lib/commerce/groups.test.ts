@@ -6,7 +6,7 @@ import { createEvalUser, getProfile } from "@/lib/auth/users";
 import { getDb } from "@/lib/db";
 import { groupMembers, groups } from "@/lib/db/schema";
 import { addToCart, cancelOrder, listOrders, searchRestaurants, viewCart, type Actor } from "@/lib/commerce";
-import { extendGroup, GROUP_MINUTES, HOST_EXTRA_MINUTES, joinGroup, MAX_MEMBERS, openGroupOf, placeGroupOrder, previewGroup, removeMember, setGroupItem, startGroup, viewGroup, type JoinedGroup, type Visitor } from "./groups";
+import { closeGroup, extendGroup, GROUP_MINUTES, HOST_EXTRA_MINUTES, joinGroup, MAX_MEMBERS, openGroupOf, placeGroupOrder, previewGroup, removeMember, setGroupItem, startGroup, viewGroup, type JoinedGroup, type Visitor } from "./groups";
 
 /** Runs just before an order is placed, to act as something happening meanwhile. */
 const meanwhile = vi.hoisted(() => ({ run: async () => {} }));
@@ -259,7 +259,7 @@ describe("the time limit", () => {
     expect(await viewGroup(g.id, ravi, late)).toMatchObject({ state: "time_up", seconds_left: 0 });
     const raviId = (await g.view(ravi)).you!.member_id;
     for (const tried of [() => setGroupItem(g.id, ravi, one(g, 3), late), () => setGroupItem(g.id, ravi, one(g, 0), late), () => removeMember(g.id, ravi, raviId, late), () => joinGroup(g.id, { name: "Late", ...food("veg") }, late)])
-      await expect(tried()).rejects.toMatchObject({ code: "GROUP_CLOSED", message: expect.stringContaining("Time is up") });
+      await expect(tried()).rejects.toMatchObject({ code: "GROUP_CLOSED", message: expect.stringContaining("closed for changes") });
     expect((await openGroupOf(g.actor.userId, late))!.id).toBe(g.id);
     expect(await listOrders(g.actor)).toEqual([]); // running out of time never orders by itself
     await setGroupItem(g.id, g.host, one(g), late);
@@ -289,6 +289,34 @@ describe("the time limit", () => {
     await setGroupItem(g.id, ravi, one(g), late);
     const long = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: GROUP_MINUTES.max });
     await expect(extendGroup(long.id, g.host)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+
+  it("can be closed early by the host only, who can still order or open it again", async () => {
+    const g = await setup();
+    const ravi = await g.join("Ravi");
+    await setGroupItem(g.id, ravi, one(g));
+    await expect(closeGroup(g.id, ravi)).rejects.toMatchObject({ code: "NOT_ALLOWED" });
+    await expect(closeGroup(g.id, {})).rejects.toMatchObject({ code: "NOT_ALLOWED" });
+    expect((await g.view()).state).toBe("open");
+
+    const now = new Date();
+    await closeGroup(g.id, g.host, now);
+    expect(await viewGroup(g.id, ravi)).toMatchObject({ state: "time_up", seconds_left: 0 });
+    await expect(g.join("Late")).rejects.toMatchObject({ code: "GROUP_CLOSED" });
+    await expect(setGroupItem(g.id, ravi, { ...one(g), quantity: 2 })).rejects.toMatchObject({ code: "GROUP_CLOSED" });
+
+    // Closing twice doesn't give the host more time.
+    const later = new Date(now.getTime() + 20 * 60_000);
+    await closeGroup(g.id, g.host, later);
+    expect(((await viewGroup(g.id, g.host, later)) as JoinedGroup).order_minutes_left).toBe(HOST_EXTRA_MINUTES - 20);
+
+    await extendGroup(g.id, g.host);
+    await setGroupItem(g.id, ravi, { ...one(g), quantity: 2 });
+    await closeGroup(g.id, g.host);
+    const { confirmation_id } = await previewGroup(g.id, g.host);
+    await placeGroupOrder(g.id, g.host, { confirmation_id });
+    expect((await g.view()).state).toBe("ordered");
+    await expect(closeGroup(g.id, g.host)).rejects.toMatchObject({ code: "GROUP_CLOSED" });
   });
 });
 

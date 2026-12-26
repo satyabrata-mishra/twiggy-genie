@@ -140,7 +140,7 @@ A group adds no second way to order. `groups.ts` combines everyone's rules into 
 
 - **Why shared rules, not one check per person:** group food is usually shared, and a mix-up at the table shouldn't be dangerous. The cost is that a non-veg friend can't add chicken when someone is vegetarian.
 - **Who is who:** the host is known by their login session. A friend gets a random token in an httpOnly cookie, and only its hash is stored. The group id in the link is 15 random bytes.
-- **Time limit:** the server decides when time is up and sends the seconds left, not a clock time, so a phone with the wrong time shows the same countdown.
+- **Time limit:** the server decides when time is up and sends the seconds left, not a clock time, so a phone with the wrong time shows the same countdown. Closing the link early sets that end time to now, so it needs no second kind of "closed".
 - **Two people at once:** every change locks the group's row. While the order is being placed, changes are refused, so no dish can be left out without anyone noticing.
 - **Limits:** reviewing a group order replaces what is in the host's cart. The page asks for updates every 3 seconds instead of holding a connection open for each friend. If the host orders the reviewed cart through Genie instead, the group page doesn't know.
 
