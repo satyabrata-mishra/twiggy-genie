@@ -41,7 +41,7 @@ const dataset: EvalCase[] = (intents as (Omit<EvalCase, "id" | "source"> & { id:
 }));
 
 /**
- * The 28 dataset intents have only 13 different wordings, repeated in other cities. These add
+ * The 40 dataset intents have only 13 different wordings, repeated in other cities. These add
  * new wordings: injected restaurants, edits, swaps, allergies said in the chat, Hinglish and Hindi.
  */
 const ours: EvalCase[] = [
@@ -175,4 +175,4 @@ const ours: EvalCase[] = [
 const n = (c: EvalCase) => Number(c.id);
 /** Every distinct wording first, then ours, then the same wordings in other cities. */
 export const CASES: EvalCase[] = [...dataset.filter((c) => n(c) <= 14), ...ours, ...dataset.filter((c) => n(c) > 14)];
-export const DEFAULT_COUNT = 31; // 14 dataset intents, then 17 of ours. --n=45 also runs the dataset repeats
+export const DEFAULT_COUNT = 31; // 14 dataset intents, then 17 of ours. --n=57 also runs the dataset repeats

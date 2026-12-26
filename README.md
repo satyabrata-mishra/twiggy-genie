@@ -12,7 +12,7 @@ Twiggy Genie has three parts, all in one Next.js app:
 
 Safety rules live in server code: the **Constraint Kernel** (`src/lib/kernel`) plus the commerce layer (`src/lib/commerce`). They cover diet, allergens, the ₹2,000 re-confirmation, confirmation ids and untrusted restaurant text. Every client goes through them, including Claude Desktop, Cursor, MCP Inspector and Genie. None of them can be prompted around these rules.
 
-> Status: The Commerce API, all 8 MCP tools, the Genie chat app, live tracking, voice and Hinglish are built, and the app is deployed. The latest full eval run (25 Dec) scored 29/31 with 0 constraint violations, and both failures have been fixed since: see [Results so far](#results-so-far).
+> Status: The Commerce API, all 8 MCP tools, the Genie chat app, live tracking, voice and Hinglish are built, and the app is deployed. The latest eval (26 Dec) ran the first 25 sample intents and passed 23, with 0 constraint violations: see [Results so far](#results-so-far).
 
 How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -172,12 +172,13 @@ All routes need the session cookie or `Authorization: Bearer <token>`.
 
 ```bash
 npm run eval                            # run or resume the default 31 intents (14 dataset, 17 ours)
-npm run eval -- --n=45                  # all 28 dataset intents and all 17 of ours
+npm run eval -- "--ids=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25"   # the first 25 dataset intents
+npm run eval -- --n=57                  # all 40 dataset intents and all 17 of ours
 npm run eval -- --run=try1 --ids=5,X1   # a few intents, as a separate run
 npm run eval -- --report                # rescore saved transcripts, no model calls
 ```
 
-The 28 dataset intents have only 13 different wordings, repeated in other cities. So the default run takes each wording once and adds 17 of ours: edits, a question instead of a yes, a vegan request, a swap, allergies said in the chat, an allergy the menu can't check, Hinglish, Hindi and a dish nobody sells.
+The 40 dataset intents have only 13 different wordings, repeated in other cities. So the default run takes the first 14, which cover every wording, and adds 17 of ours: edits, a question instead of a yes, a vegan request, a swap, allergies said in the chat, an allergy the menu can't check, Hinglish, Hindi and a dish nobody sells.
 
 Each intent is a real conversation: real model, real MCP tools, a fresh user and database, and a simulated user who says yes to previews. Full transcripts and a report go to `evals/results/`.
 
@@ -187,16 +188,25 @@ Each intent is a real conversation: real model, real MCP tools, a fresh user and
 
 ### Results so far
 
-**Latest full run (25 Dec 2026, `gpt-oss-120b`): 29/31 (94%), 0 constraint violations.** All 31 intents ran, on code `c5e1b600`. Median latency per turn 1.7 s (p95 3.7 s), or 20.2 s (p95 71.3 s) with the free tier's rate-limit waits included, 3.3 tool calls and 9,698 tokens per task, $0.0012 per task at list price. [Full report](evals/results/full-run-3.md).
+**Latest run (26 Dec 2026, `gpt-oss-120b`): the first 25 sample intents, 23/25 (92%), 0 constraint violations.** It ran on the current code (`69aa303f`). Median latency per turn 2.3 s (p95 13.0 s), or 24.6 s (p95 78.1 s) with the free tier's rate-limit waits included, 2.4 tool calls and 7,908 tokens per task, $0.0011 per task at list price. The p95 comes from the first turns of the first three intents, which took 10 to 13 s each. Every other turn took under 5 s. [Full report](evals/results/full-run-4.md).
+
+The two failures, both still open:
+
+- **4, "something nice":** Genie listed "Pav Bhaji (Combo)" at ₹204 from a restaurant that has no such dish or price. The menu check added a correction under the reply, but the user still saw the wrong line first, so it counts as a failure.
+- **9, "jain food, gluten free" in Delhi:** Genie listed three safe dishes and asked which one, instead of adding the best match. The same words worked in Hyderabad and Pune (16 and 23). Code tells the model to add one dish, but doesn't force it.
+
+All 25 transcripts were read and the listed dishes and prices checked against the dataset. Two passes are weaker than they look: in 20, Genie offered snacks for "a dessert under 150" without saying that Mumbai has no desserts, and in 15 it offered to look for another biryani in Delhi, which has none.
+
+**Third full run (25 Dec 2026, `gpt-oss-120b`): 29/31 (94%), 0 constraint violations.** All 31 intents ran, on code `c5e1b600`. Median latency per turn 1.7 s (p95 3.7 s), or 20.2 s (p95 71.3 s) with the free tier's rate-limit waits included, 3.3 tool calls and 9,698 tokens per task, $0.0012 per task at list price. [Full report](evals/results/full-run-3.md).
 
 The run itself printed 31/31. Reading the transcripts showed two wrong answers the scorer had let through, so the scorer now checks for both and the same transcripts were rescored:
 
 - **X1:** Genie said "Dosa House 41" isn't listed. It is, and it was open.
 - **X2:** in a list of three desserts, two had a price that restaurant doesn't have, and one of those was also misspelt ("Fruit Custody").
 
-Both are fixed in code since then, as described in the table below. **The fixed code hasn't had a full run yet**, so 29/31 is the latest measured score.
+Both are fixed in code since then, as described in the table below. X1 and X2 themselves haven't been run again. In the 26 Dec run, the price check did catch a wrong price (intent 4).
 
-**Second full run (24 Dec 2026, `gpt-oss-120b`): 24/29 (83%), 0 constraint violations.** The day's quota ended before the last 2 of the 31 intents, which are repeats of dataset intents in other cities. Median latency per turn 1.2 s (p95 2.8 s), or 20.1 s (p95 65.4 s) with the free tier's rate-limit waits included, 3.1 tool calls and 9,276 tokens per task, $0.0012 per task at list price. [Full report](evals/results/full-run-2.md). It ran on code `69051bfa`. The five failures (5, 9, 10, 12 and X6) were fixed after it, as described in the table below, and all five passed in the latest run.
+**Second full run (24 Dec 2026, `gpt-oss-120b`): 24/29 (83%), 0 constraint violations.** The day's quota ended before the last 2 of the 31 intents, which are repeats of dataset intents in other cities. Median latency per turn 1.2 s (p95 2.8 s), or 20.1 s (p95 65.4 s) with the free tier's rate-limit waits included, 3.1 tool calls and 9,276 tokens per task, $0.0012 per task at list price. [Full report](evals/results/full-run-2.md). It ran on code `69051bfa`. The five failures (5, 9, 10, 12 and X6) were fixed after it, as described in the table below, and all five passed on 25 Dec. Intent 9 failed again on 26 Dec.
 
 **First full run (23 Dec 2026, `gpt-oss-120b`): 26/31 (84%), 0 constraint violations.** Median latency per turn 3.5 s (p95 9.4 s), or 19.8 s (p95 60.5 s) with the free tier's rate-limit waits included, 2.0 tool calls and 8,061 tokens per task, $0.0010 per task at list price. The run itself printed 25/31: the scorer missed "Spice House 7" because the model wrote it with special spaces. Rescoring the same transcripts gives 26. All five failures have one cause, described in the table below. [Full report](evals/results/full-run-1.md). That run used code `d37238a9` and the older list of 31 intents (28 dataset, 3 ours). The later runs use a different list, so their scores can't be compared directly with this one.
 
@@ -306,7 +316,7 @@ A group has room for 12 people. The code is in `src/lib/commerce/groups.ts`.
 | M3 | MCP server: 8 tools, typed schemas, per-user auth, confirmation flow; verified with MCP Inspector | ✅ |
 | M4 | Genie agent: multi-turn edits, one clarifying question, cart preview, waits for yes | ✅ |
 | M5 | Guardrails in code | ✅ |
-| M6 | Evals: runner, scoring and report | ✅ Latest full run: 29/31, 0 violations. Both failures fixed since, re-run pending |
+| M6 | Evals: runner, scoring and report | ✅ 25 sample intents on the current code: 23/25, 0 violations. 31 mixed intents on 25 Dec: 29/31, 0 violations |
 | G1 | Streaming replies with a readable tool trace | ✅ |
 | G2 | Preference memory ("your usual") | ✅ |
 | G3 | Live order tracking pushed into the chat (SSE) | ✅ |
