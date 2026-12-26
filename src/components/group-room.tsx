@@ -6,7 +6,7 @@ import type { GroupView, JoinedGroup } from "@/lib/commerce/groups";
 import { api, ApiError } from "./api";
 import { ConfirmDialog, type Question } from "./confirm-dialog";
 import type { Preview } from "./confirmation";
-import { clock, useSecondsLeft } from "./countdown";
+import { clock, fade, timerBar, timerColor, useSecondsLeft } from "./countdown";
 import { foodRules } from "./food-rules";
 import { card, GroupFrame } from "./group-frame";
 import { ModeChoice, MODES } from "./group-mode";
@@ -122,8 +122,8 @@ function TimeLeft({ group: g, busy, onExtend, onClose }: { group: GroupView; bus
   const up = g.state === "time_up" || left === 0;
   const text = host ? "Closed for friends. Review and place the order." : `Closed. ${g.host} is reviewing the order.`;
   return (
-    <div className={`sticky top-2 z-10 mb-4 shadow-overlay flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border px-[min(1rem,5vw)] py-1.5 ${up || left <= 120 ? "border-warn bg-warn-soft text-warn" : "border-line bg-surface"}`}>
-      <p role="timer" className="flex items-baseline gap-2">
+    <div className={`sticky top-2 z-10 mb-4 shadow-overlay flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border px-[min(1rem,5vw)] py-1.5 ${fade} ${up ? "border-warn bg-warn-soft text-warn" : ""}`} style={up ? undefined : timerBar(left)}>
+      <p role="timer" className={`flex items-baseline gap-2 ${fade}`} style={up ? undefined : { color: timerColor(left) }}>
         {!up && <span className="font-display text-heading tabular-nums">{clock(left)}</span>}
         <span className="text-sm">{up ? text : <>left<span className="max-sm:sr-only"> to add dishes</span></>}</span>
       </p>
@@ -236,11 +236,6 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
         <p className="mt-1 text-muted">
           {host ? "Your group order" : `Ordering with ${g.host}`} · {g.restaurant.name} · {g.restaurant.cuisine}
         </p>
-        {host && (
-          <Link href="/group" className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4">
-            All your groups
-          </Link>
-        )}
         {g.state === "ordered" && g.order && (
           <p role="status" className={`mt-4 ${card} font-medium`}>
             {g.order.status === "CANCELLED" ? "This order was cancelled." : g.order.status === "DELIVERED" ? "Delivered. Enjoy!" : `${g.order.status === "PLACED" ? "Order placed" : STEP_LABEL[g.order.status]}. About ${g.order.minutes} min to go.`}

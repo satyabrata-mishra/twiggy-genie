@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ArrowLeft } from "./icons";
+import { btn } from "./ui";
 
 /** `back`: one level up, for people with an account: from a group to the list of groups, and from there to the chat. A friend who opened the link has neither. */
 export function GroupFrame({ back, children }: { back: "chat" | "groups" | null; children: ReactNode }) {
@@ -16,6 +17,11 @@ export function GroupFrame({ back, children }: { back: "chat" | "groups" | null;
         <Link href="/" className="font-display text-heading text-leaf">
           Twiggy Genie
         </Link>
+        {back === "groups" && (
+          <Link href="/group" className={`-mr-3 ml-auto inline-flex items-center text-sm ${btn.quiet}`}>
+            Your groups
+          </Link>
+        )}
       </header>
       {children}
     </div>

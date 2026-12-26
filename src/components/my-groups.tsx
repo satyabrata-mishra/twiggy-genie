@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { canDelete, isLive, type GroupSummary } from "@/lib/commerce/group-state";
 import { api } from "./api";
 import { ConfirmDialog } from "./confirm-dialog";
-import { clock, useSecondsLeft } from "./countdown";
+import { clock, fade, timerColor, useSecondsLeft } from "./countdown";
 import { ChevronRight, Trash } from "./icons";
 import { STEP_LABEL } from "./order-view";
 import { btn, errorBox } from "./ui";
@@ -119,7 +119,7 @@ function Status({ group: g }: { group: GroupSummary }) {
       {clock(s)}
     </span>
   );
-  if (g.state === "open" && adding > 0) return <span className={`block text-sm font-medium ${adding <= 120 ? "text-warn" : "text-leaf"}`}>Open · {time(adding)} left to add dishes</span>;
+  if (g.state === "open" && adding > 0) return <span className={`block text-sm font-medium ${fade}`} style={{ color: timerColor(adding) }}>Open · {time(adding)} left to add dishes</span>;
   if ((g.state === "open" || g.state === "time_up") && ordering > 0) return <span className="block text-sm font-medium text-warn">Closed for friends · {time(ordering)} left to order</span>;
   if (g.state === "placing") return <span className="block text-sm font-medium text-leaf">Placing the order</span>;
   const label = g.state === "ordered" ? (g.order_status === "PLACED" ? "Order placed" : STEP_LABEL[g.order_status!]) : g.cancelled ? "Order cancelled" : "Ended, not ordered";
