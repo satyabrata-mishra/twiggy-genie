@@ -32,7 +32,7 @@ async function setup(profile: object = {}, budget = 1900) {
   const dairyFree = (d: Raw) => !d.allergens.includes("dairy") && !/paneer|butter|cream|malai|curd|cheese|milk|kheer|lassi|raita|khoya|rabri|ghee/i.test(d.name);
   const restaurant = found.find((id) => menuOf(id).some((d) => d.allergens.includes("dairy")) && menuOf(id).some((d) => d.veg_type === "nonveg") && menuOf(id).filter((d) => d.veg_type === "veg" && dairyFree(d)).length >= 2)!;
   const menu = menuOf(restaurant);
-  const { id } = await startGroup(actor, "Asha", { restaurant_id: restaurant, budget, minutes: 30 });
+  const { id } = await startGroup(actor, "Asha", { restaurant_id: restaurant, budget, minutes: 10 });
   const host: Visitor = { userId };
   const join = async (name: string, diet = "nonveg", allergens: string[] = []): Promise<Visitor> => ({ token: await joinGroup(id, { name, ...food(diet, allergens) }) });
   const view = async (v: Visitor = host) => (await viewGroup(id, v)) as JoinedGroup;
@@ -62,7 +62,7 @@ describe("everyone's food rules", () => {
     const friend = await g.join("Meera", "veg");
     await expect(setGroupItem(g.id, g.host, { dish_id: g.dairy.id, quantity: 1 })).rejects.toMatchObject({ code: "GROUP_UNSAFE", message: expect.stringContaining("someone here can't have") });
     await expect(setGroupItem(g.id, friend, { dish_id: g.meat.id, quantity: 1 })).rejects.toMatchObject({ code: "GROUP_UNSAFE" });
-    const named = await startGroup(g.actor, "Kavya (shellfish allergy)", { restaurant_id: g.restaurant, budget: 900, minutes: 30 });
+    const named = await startGroup(g.actor, "Kavya (shellfish allergy)", { restaurant_id: g.restaurant, budget: 900, minutes: 10 });
     expect(((await viewGroup(named.id, g.host)) as JoinedGroup).members[0].name).toBe("Kavya");
     const seen = JSON.stringify((await g.view(friend)).members);
     expect(seen).not.toMatch(/allerg|diet|dairy|token/i);
@@ -152,12 +152,12 @@ describe("dishes and shares", () => {
   it("start with the host's cart, unless it is from another restaurant", async () => {
     const g = await setup();
     await addToCart(g.actor, { dish_id: g.plain.id, quantity: 2 });
-    const same = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: 30 });
+    const same = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: 10 });
     expect(((await viewGroup(same.id, g.host)) as JoinedGroup).total).toBe(2 * g.plain.price);
     expect((await viewGroup(g.id, g.host)).state).toBe("ended"); // one open group at a time
     expect((await openGroupOf(g.actor.userId))!.id).toBe(same.id);
     const elsewhere = (await searchRestaurants(g.actor, { limit: 25 })).restaurants.find((r) => r.restaurant_id !== g.restaurant)!;
-    const other = await startGroup(g.actor, "Asha", { restaurant_id: elsewhere.restaurant_id, budget: 900, minutes: 30 });
+    const other = await startGroup(g.actor, "Asha", { restaurant_id: elsewhere.restaurant_id, budget: 900, minutes: 10 });
     expect(((await viewGroup(other.id, g.host)) as JoinedGroup).total).toBe(0);
   });
 
@@ -167,7 +167,7 @@ describe("dishes and shares", () => {
     await expect(setGroupItem(g.id, ravi, { dish_id: dishes.find((d) => d.restaurant_id !== g.restaurant)!.id, quantity: 1 })).rejects.toMatchObject({ code: "INVALID_INPUT" });
     await setGroupItem(g.id, g.host, { dish_id: g.plain.id, quantity: 15 });
     await expect(setGroupItem(g.id, ravi, { dish_id: g.plain.id, quantity: 6 })).rejects.toMatchObject({ code: "INVALID_INPUT" });
-    await expect(startGroup(g.actor, "Asha", { restaurant_id: dishes[0].restaurant_id, budget: 900, minutes: 30 })).rejects.toMatchObject({ code: "OUT_OF_AREA" });
+    await expect(startGroup(g.actor, "Asha", { restaurant_id: dishes[0].restaurant_id, budget: 900, minutes: 10 })).rejects.toMatchObject({ code: "OUT_OF_AREA" });
   });
 
   it("all count when friends tap at the same moment", async () => {
@@ -244,18 +244,18 @@ describe("the time limit", () => {
 
   it("is the same for everyone, including someone who hasn't joined", async () => {
     const g = await setup();
-    const now = after(10);
+    const now = after(4);
     const seen = await Promise.all([g.host, await g.join("Ravi"), {}].map((v) => viewGroup(g.id, v, now)));
     expect(new Set(seen.map((v) => v.seconds_left)).size).toBe(1);
-    expect(seen[0].seconds_left).toBeGreaterThan(19 * 60);
-    expect(seen[0].seconds_left).toBeLessThanOrEqual(20 * 60);
+    expect(seen[0].seconds_left).toBeGreaterThan(5 * 60);
+    expect(seen[0].seconds_left).toBeLessThanOrEqual(6 * 60);
   });
 
   it("stops friends when it is up, while the host can still review and order", async () => {
     const g = await setup();
     const ravi = await g.join("Ravi");
     await setGroupItem(g.id, ravi, one(g, 2));
-    const late = after(31);
+    const late = after(11);
     expect(await viewGroup(g.id, ravi, late)).toMatchObject({ state: "time_up", seconds_left: 0 });
     const raviId = (await g.view(ravi)).you!.member_id;
     for (const tried of [() => setGroupItem(g.id, ravi, one(g, 3), late), () => setGroupItem(g.id, ravi, one(g, 0), late), () => removeMember(g.id, ravi, raviId, late), () => joinGroup(g.id, { name: "Late", ...food("veg") }, late)])
@@ -270,7 +270,7 @@ describe("the time limit", () => {
   it("ends for the host too after the extra time", async () => {
     const g = await setup();
     await setGroupItem(g.id, g.host, one(g));
-    const over = after(30 + HOST_EXTRA_MINUTES + 1);
+    const over = after(10 + HOST_EXTRA_MINUTES + 1);
     expect((await viewGroup(g.id, g.host, over)).state).toBe("ended");
     for (const tried of [() => previewGroup(g.id, g.host, over), () => extendGroup(g.id, g.host, over)]) await expect(tried()).rejects.toMatchObject({ code: "GROUP_CLOSED" });
     expect(await openGroupOf(g.actor.userId, over)).toBeNull();
@@ -282,13 +282,15 @@ describe("the time limit", () => {
     const before = (await g.view()).seconds_left;
     await expect(extendGroup(g.id, ravi)).rejects.toMatchObject({ code: "NOT_ALLOWED" });
     await extendGroup(g.id, g.host);
-    expect((await g.view(ravi)).seconds_left - before).toBeGreaterThan(590);
-    const late = after(45);
+    expect((await g.view(ravi)).seconds_left - before).toBeGreaterThan(290);
+    const late = after(20);
     await extendGroup(g.id, g.host, late);
-    expect(await viewGroup(g.id, ravi, late)).toMatchObject({ state: "open", seconds_left: 600 });
+    expect(await viewGroup(g.id, ravi, late)).toMatchObject({ state: "open", seconds_left: 300 });
     await setGroupItem(g.id, ravi, one(g), late);
     const long = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: GROUP_MINUTES.max });
+    expect((await viewGroup(long.id, g.host)).can_extend).toBe(false);
     await expect(extendGroup(long.id, g.host)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect((await viewGroup(long.id, g.host, after(11))).can_extend).toBe(true);
   });
 
   it("can be closed early by the host only, who can still order or open it again", async () => {

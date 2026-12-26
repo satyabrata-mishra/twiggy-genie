@@ -15,7 +15,7 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
   const router = useRouter();
   const [place, setPlace] = useState(places.find((p) => p.id === cart?.restaurant)?.id ?? places[0]?.id ?? "");
   const [limit, setLimit] = useState(String(budget));
-  const [time, setTime] = useState("30");
+  const [time, setTime] = useState("5");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const picked = places.find((p) => p.id === place);
@@ -67,7 +67,7 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
             <fieldset>
               <legend className="text-sm font-medium">Time to add dishes</legend>
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                {["15", "30", "60"].map((m) => (
+                {["3", "5", "10"].map((m) => (
                   <button key={m} type="button" aria-pressed={time === m} onClick={() => setTime(m)} className={chip(time === m)}>
                     {m} min
                   </button>
@@ -75,7 +75,7 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
                 <label className="flex items-center gap-2 text-sm">
                   or
                   <input type="number" aria-label="Minutes to add dishes" min={minutes.min} max={minutes.max} required className={`${inputCls} mt-0! w-20!`} value={time} onChange={(e) => setTime(e.target.value)} />
-                  minutes
+                  minutes (up to {minutes.max})
                 </label>
               </div>
               <p className="mt-2 text-sm text-muted">Everyone sees the same countdown, and you can close the link sooner. When it ends, friends can&apos;t change their dishes, and you review and place the order.</p>

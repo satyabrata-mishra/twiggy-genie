@@ -18,8 +18,8 @@ import { minutesLeft } from "./status";
  * into one Actor (strictest diet, all allergies), and the usual kernel, cart, preview_order and
  * place_order code runs with it. A group adds no second way to place an order.
  */
-export const GROUP_MINUTES = { min: 5, max: 360 };
-export const EXTEND_MINUTES = 10;
+export const GROUP_MINUTES = { min: 3, max: 15 };
+export const EXTEND_MINUTES = 5;
 /** When the time is up friends can't change anything, but the host still has this long to review and order. */
 export const HOST_EXTRA_MINUTES = 30;
 export const MAX_MEMBERS = 12;
@@ -178,16 +178,19 @@ export async function removeMember(id: string, v: Visitor, memberId: string, now
   });
 }
 
-/** "+10 min" for everyone. After the time is up it opens the group again. */
+const extendedEnd = (g: Group, now: Date) => Math.max(g.expiresAt.getTime(), now.getTime()) + EXTEND_MINUTES * MINUTE;
+/** There may never be more than the longest time left. */
+const canExtend = (g: Group, now: Date) => extendedEnd(g, now) <= now.getTime() + GROUP_MINUTES.max * MINUTE;
+
+/** "+5 min" for everyone. After the time is up it opens the group again. */
 export async function extendGroup(id: string, v: Visitor, now = new Date()) {
   const db = await getDb();
   await db.transaction(async (tx) => {
     const g = await load(tx, id, true);
     requireHost(g, v);
     requireOpen(g, v, now);
-    const ends = Math.max(g.group.expiresAt.getTime(), now.getTime()) + EXTEND_MINUTES * MINUTE;
-    if (ends > now.getTime() + GROUP_MINUTES.max * MINUTE) throw new CommerceError("INVALID_INPUT", `A group order can stay open for at most ${GROUP_MINUTES.max / 60} hours.`);
-    await tx.update(groups).set({ expiresAt: new Date(ends) }).where(eq(groups.id, id));
+    if (!canExtend(g.group, now)) throw new CommerceError("INVALID_INPUT", `A group order can stay open for at most ${GROUP_MINUTES.max} minutes.`);
+    await tx.update(groups).set({ expiresAt: new Date(extendedEnd(g.group, now)) }).where(eq(groups.id, id));
   });
 }
 
@@ -263,7 +266,7 @@ export async function viewGroup(id: string, v: Visitor, now = new Date()) {
   const state: "open" | "time_up" | "placing" | "ordered" | "ended" = order ? "ordered" : hasEnded(group, now) ? "ended" : isLocked(group, now) ? "placing" : group.expiresAt <= now ? "time_up" : "open";
   // Seconds, not a clock time: a phone set to the wrong time still counts down with everyone else.
   const seconds_left = Math.max(0, Math.ceil((group.expiresAt.getTime() - now.getTime()) / 1000));
-  const base = { id, state, seconds_left, host: firstName(host.name), restaurant: { restaurant_id: r.id, name: r.name, cuisine: r.cuisine, rating: r.rating }, full: members.length >= MAX_MEMBERS };
+  const base = { id, state, seconds_left, can_extend: canExtend(group, now), host: firstName(host.name), restaurant: { restaurant_id: r.id, name: r.name, cuisine: r.cuisine, rating: r.rating }, full: members.length >= MAX_MEMBERS };
   if (!me) return { ...base, you: null };
 
   const actor = await groupActor(db, g);

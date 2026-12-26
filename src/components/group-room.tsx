@@ -144,9 +144,11 @@ function TimeLeft({ group: g, busy, onExtend, onClose }: { group: GroupView; bus
               Close link
             </button>
           )}
-          <button disabled={busy} onClick={onExtend} className={btn.secondary}>
-            {up ? "Open for 10 min" : "+10 min"}
-          </button>
+          {(up || g.can_extend) && (
+            <button disabled={busy} onClick={onExtend} className={btn.secondary}>
+              {up ? "Open for 5 min" : "+5 min"}
+            </button>
+          )}
         </span>
       )}
       {question && <ConfirmDialog {...question} onClose={() => setQuestion(null)} />}
