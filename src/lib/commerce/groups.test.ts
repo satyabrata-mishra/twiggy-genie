@@ -239,6 +239,32 @@ describe("who can do what", () => {
     await expect(removeMember(g.id, g.host, (await g.view()).you!.member_id)).rejects.toMatchObject({ code: "INVALID_INPUT" });
   });
 
+  it("the host can take someone out with a message, and the same browser can't join again", async () => {
+    const g = await setup();
+    const [ravi, meera] = [await g.join("Ravi", "veg", ["dairy"]), await g.join("Meera")];
+    await setGroupItem(g.id, ravi, { dish_id: g.plain.id, quantity: 2 });
+    const raviId = (await g.view(ravi)).you!.member_id;
+    await removeMember(g.id, g.host, raviId, "Sorry, I don't know you.");
+    await removeMember(g.id, g.host, raviId, "A second tap"); // changes nothing
+
+    expect(await viewGroup(g.id, ravi)).toMatchObject({ you: null, removed: { note: "Sorry, I don't know you." } });
+    expect(await viewGroup(g.id, ravi)).not.toHaveProperty("members");
+    expect((await viewGroup(g.id, {})) as object).toMatchObject({ you: null, removed: null }); // nobody else is told
+    const seen = await g.view(meera);
+    expect(seen).toMatchObject({ total: 0, rules: { diet: "nonveg", allergens: [] } }); // their dishes and rules are gone too
+    expect(JSON.stringify(seen)).not.toMatch(/Ravi|know you/);
+
+    await expect(setGroupItem(g.id, ravi, { dish_id: g.plain.id, quantity: 1 })).rejects.toMatchObject({ code: "NOT_ALLOWED" });
+    await expect(joinGroup(g.id, { name: "Ravi again", ...food("veg") }, ravi.token)).rejects.toMatchObject({ code: "NOT_ALLOWED" });
+    await joinGroup(g.id, { name: "Someone new", ...food("veg") }, "tgm_other"); // the link still works for others
+
+    // Leaving is different: they can come back.
+    await removeMember(g.id, meera, (await g.view(meera)).you!.member_id);
+    expect(await viewGroup(g.id, meera)).toMatchObject({ removed: null });
+    await joinGroup(g.id, { name: "Meera", ...food("veg") }, meera.token);
+    expect(await viewGroup(g.id, {})).toMatchObject({ full: false });
+  });
+
   it("stores only a hash of a friend's token", async () => {
     const g = await setup();
     const { token } = await g.join("Ravi");
@@ -406,7 +432,7 @@ describe("the time limit", () => {
     const late = after(11);
     expect(await viewGroup(g.id, ravi, late)).toMatchObject({ state: "time_up", seconds_left: 0 });
     const raviId = (await g.view(ravi)).you!.member_id;
-    for (const tried of [() => setGroupItem(g.id, ravi, one(g, 3), late), () => setGroupItem(g.id, ravi, one(g, 0), late), () => removeMember(g.id, ravi, raviId, late), () => joinGroup(g.id, { name: "Late", ...food("veg") }, late)])
+    for (const tried of [() => setGroupItem(g.id, ravi, one(g, 3), late), () => setGroupItem(g.id, ravi, one(g, 0), late), () => removeMember(g.id, ravi, raviId, "", late), () => joinGroup(g.id, { name: "Late", ...food("veg") }, null, late)])
       await expect(tried()).rejects.toMatchObject({ code: "GROUP_CLOSED", message: expect.stringContaining("closed for changes") });
     expect((await openGroupOf(g.actor.userId, late))!.id).toBe(g.id);
     expect(await listOrders(g.actor)).toEqual([]); // running out of time never orders by itself

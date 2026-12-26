@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 599 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 600 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -289,6 +289,7 @@ Log in, choose **Order with friends**, pick a restaurant and share the link. Fri
 - **Someone joins a shared table late with an allergy:** dishes already added that they can't have are marked, and the order is blocked until those are taken off.
 - **Who owes what:** each person's share is their own dishes. Delivery is free, so the shares add up to the total.
 - **Only the host orders:** with the same summary, confirmation id and second yes above ₹2,000 or the group's budget. If anyone changes a dish after the review, the host has to review again.
+- **Removing someone:** the host can take a person out, with a message. Their dishes and food rules leave the order, their page shows a dialog with the message, and the same browser can't join again. Friends have no accounts, so someone with the link could still come back in another browser. Closing the link stops that.
 - **After the order:** nobody can add or change a dish. If the host cancels it, the same group opens again for at least 5 minutes with everyone's dishes, and everyone can change theirs. Ordering again needs a new review and a new yes.
 - **Privacy:** nobody sees the address or anyone else's food rules. At a shared table friends see the combined rules, not whose they are. In a group of two, that is easy to work out.
 - **Time limit:** the host chooses how long friends have, from 3 to 15 minutes, and can add 5 minutes (never more than 15 left) or close the link at any moment. Everyone sees the same countdown, set by the server. When it ends or the host closes the link, friends can't change anything and the host has 30 more minutes to review and order. Nothing is ordered by itself. The host can also open the link again in that time.

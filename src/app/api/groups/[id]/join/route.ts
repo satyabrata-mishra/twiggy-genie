@@ -17,7 +17,7 @@ export const POST = (req: Request, ctx: GroupContext) =>
     await limit("groupJoinIp", ipOf(req));
     const already = await viewGroup(id, visitor);
     if (already.you) return already;
-    const token = await joinGroup(id, { name, diet: food.diet, allergens: food.allergens });
+    const token = await joinGroup(id, { name, diet: food.diet, allergens: food.allergens }, visitor.token);
     await rememberFriend(id, token);
     return viewGroup(id, { token });
   });

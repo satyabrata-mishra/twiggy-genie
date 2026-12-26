@@ -12,6 +12,7 @@ import { ModeChoice, MODES } from "./group-mode";
 import { Check, Minus, Pencil, Plus, Star } from "./icons";
 import { STEP_LABEL } from "./order-view";
 import { ALLERGY_ERROR, FoodFields, inputCls } from "./profile-fields";
+import { RemoveFriend, Removed } from "./remove-friend";
 import { Spinner } from "./spinner";
 import { btn, errorBox, stepBtn, warnBox } from "./ui";
 
@@ -86,6 +87,13 @@ export function GroupRoom({ id, me }: { id: string; me: Me }) {
           <h1 className="mt-6 font-display text-title">Group order</h1>
           {problem || <p className="py-12 text-center text-leaf"><Spinner label="Loading the group order" className="size-8" /></p>}
         </main>
+      </GroupFrame>
+    );
+  }
+  if (!group.you && group.removed) {
+    return (
+      <GroupFrame back={!!me}>
+        <Removed host={group.host} group={group.name} note={group.removed.note} />
       </GroupFrame>
     );
   }
@@ -216,12 +224,13 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
   const canEdit = open || (host && active); // after the time is up, only the host can change things
   const mine = new Map(g.members.find((m) => m.member_id === g.you!.member_id)?.items.map((i) => [i.dish_id, i.quantity]));
   const set = (dish_id: string, quantity: number, member_id?: string) => act("/items", "PUT", { dish_id, quantity, member_id });
-  const askToRemove = (id: string, name: string | null) =>
+  const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null);
+  const askToLeave = (id: string) =>
     setQuestion({
-      title: name ? `Remove ${name}?` : "Leave this group?",
-      text: name ? "Their dishes and food rules will be taken off this order." : "Your dishes will be taken off this order.",
-      yes: name ? "Remove" : "Leave",
-      no: name ? "Keep them" : "Stay",
+      title: "Leave this group?",
+      text: "Your dishes will be taken off this order.",
+      yes: "Leave",
+      no: "Stay",
       onYes: () => void act(`/members?id=${id}`, "DELETE"),
     });
   const askToCancel = (orderId: string) =>
@@ -238,6 +247,7 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_24rem]">
       {question && <ConfirmDialog {...question} onClose={() => setQuestion(null)} />}
+      {removing && <RemoveFriend name={removing.name} onRemove={(note) => void act(`/members?id=${removing.id}`, "DELETE", { note })} onClose={() => setRemoving(null)} />}
       <div className="lg:col-start-1">
         <GroupName name={g.name} editable={host && active} busy={busy} onSave={(name) => act("/name", "PUT", { name })} />
         <p className="mt-1 text-muted">
@@ -308,7 +318,7 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
                     ))}
                   </ul>
                   {canEdit && !m.is_host && (host || you) && (
-                    <button disabled={busy} onClick={() => askToRemove(m.member_id, you ? null : m.name)} aria-label={you ? "Leave the group" : `Remove ${m.name}`} className="min-h-11 text-muted underline underline-offset-4">
+                    <button disabled={busy} onClick={() => (you ? askToLeave(m.member_id) : setRemoving({ id: m.member_id, name: m.name }))} aria-label={you ? "Leave the group" : `Remove ${m.name}`} className="min-h-11 text-muted underline underline-offset-4">
                       {you ? "Leave" : "Remove"}
                     </button>
                   )}

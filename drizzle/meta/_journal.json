@@ -50,6 +50,13 @@
       "when": 1798260101875,
       "tag": "0006_group_name",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798260317397,
+      "tag": "0007_group_removals",
+      "breakpoints": true
     }
   ]
 }

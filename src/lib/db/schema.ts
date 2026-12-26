@@ -238,6 +238,9 @@ export const groupMembers = pgTable(
     name: text("name").notNull(),
     diet: dietEnum("diet").notNull(),
     allergens: text("allergens").array().notNull().default([]),
+    /** Taken out by the host. The row stays so that their page can say so, and the same browser can't join again. */
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedNote: text("removed_note"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("group_members_group_idx").on(t.groupId)],

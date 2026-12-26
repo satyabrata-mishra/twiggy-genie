@@ -39,11 +39,12 @@ async function load(db: DB | Tx, id: string, lock = false) {
   const query = db.select().from(groups).where(eq(groups.id, id));
   const [group] = await (lock ? query.for("update") : query);
   if (!group) throw notFound();
-  const members = await db.select().from(groupMembers).where(eq(groupMembers.groupId, id)).orderBy(asc(groupMembers.createdAt));
+  const everyone = await db.select().from(groupMembers).where(eq(groupMembers.groupId, id)).orderBy(asc(groupMembers.createdAt));
+  const members = everyone.filter((m) => !m.removedAt);
   const items = members.length ? await db.select().from(groupItems).where(inArray(groupItems.memberId, members.map((m) => m.id))) : [];
   const [latest] = group.previewId ? await db.select().from(orders).where(eq(orders.previewId, group.previewId)) : [];
   // Cancelled: the group carries on with the same dishes (see reopen-group.ts).
-  return { group, members, items, order: latest?.cancelledAt ? undefined : latest, cancelled: !!latest?.cancelledAt };
+  return { group, members, removed: everyone.filter((m) => m.removedAt), items, order: latest?.cancelledAt ? undefined : latest, cancelled: !!latest?.cancelledAt };
 }
 type Loaded = Awaited<ReturnType<typeof load>>;
 
@@ -75,6 +76,8 @@ async function groupRules(db: DB | Tx, { group, members }: Pick<Loaded, "group" 
 
 const memberOf = ({ group, members }: Pick<Loaded, "group" | "members">, v: Visitor) =>
   (v.userId === group.hostId ? members.find((m) => m.userId === group.hostId) : null) ?? (v.token ? members.find((m) => m.tokenHash === hashToken(v.token!)) : undefined);
+
+const removedBy = ({ removed }: Pick<Loaded, "removed">, token?: string | null) => (token ? removed.find((m) => m.tokenHash === hashToken(token)) : undefined);
 
 const isLocked = (g: Group, now: Date) => !!g.lockedAt && now.getTime() - g.lockedAt.getTime() < LOCK_MS;
 
@@ -151,11 +154,13 @@ export async function openGroupOf(userId: string, now = new Date()): Promise<{ i
 }
 
 /** Returns the friend's token. Like every other token, only its hash is stored. */
-export async function joinGroup(id: string, friend: Pick<ProfileData, "diet" | "allergens"> & { name: string }, now = new Date()): Promise<string> {
+export async function joinGroup(id: string, friend: Pick<ProfileData, "diet" | "allergens"> & { name: string }, joinedBefore?: string | null, now = new Date()): Promise<string> {
   const token = generateToken("tgm");
   const db = await getDb();
   await db.transaction(async (tx) => {
     const g = await load(tx, id, true);
+    // Only stops the same browser. In another one, nothing tells them apart from a new friend.
+    if (removedBy(g, joinedBefore)) throw new CommerceError("NOT_ALLOWED", "The host removed you from this group order.");
     requireOpen(g, {}, now);
     if (g.members.length >= MAX_MEMBERS) throw new CommerceError("GROUP_CLOSED", `This group is full (${MAX_MEMBERS} people).`);
     await tx.insert(groupMembers).values({ groupId: id, tokenHash: hashToken(token), name: friend.name, diet: friend.diet, allergens: friend.allergens, createdAt: now });
@@ -193,8 +198,8 @@ export async function setGroupItem(id: string, v: Visitor, input: { dish_id: str
   });
 }
 
-/** The host can take someone out, with their dishes and food rules. A friend can leave. */
-export async function removeMember(id: string, v: Visitor, memberId: string, now = new Date()) {
+/** The host can take someone out, with their dishes and food rules, and tell them why. A friend can leave, and join again. */
+export async function removeMember(id: string, v: Visitor, memberId: string, note = "", now = new Date()) {
   const db = await getDb();
   await db.transaction(async (tx) => {
     const g = await load(tx, id, true);
@@ -202,7 +207,10 @@ export async function removeMember(id: string, v: Visitor, memberId: string, now
     requireOpen(g, v, now);
     const target = g.members.find((m) => m.id === memberId);
     if (target?.userId === g.group.hostId) throw new CommerceError("INVALID_INPUT", "The host can't leave their own group.");
-    await tx.delete(groupMembers).where(and(eq(groupMembers.id, memberId), eq(groupMembers.groupId, id)));
+    if (!target) return; // they left, or a second tap
+    if (v.userId !== g.group.hostId) return void (await tx.delete(groupMembers).where(eq(groupMembers.id, memberId)));
+    await tx.delete(groupItems).where(eq(groupItems.memberId, memberId));
+    await tx.update(groupMembers).set({ removedAt: now, removedNote: note, allergens: [] }).where(eq(groupMembers.id, memberId));
   });
 }
 
@@ -316,7 +324,8 @@ export async function viewGroup(id: string, v: Visitor, now = new Date()) {
   // Seconds, not a clock time: a phone set to the wrong time still counts down with everyone else.
   const seconds_left = Math.max(0, Math.ceil((group.expiresAt.getTime() - now.getTime()) / 1000));
   const base = { id, name: group.name ?? defaultGroupName(host.name, group.createdAt), state, seconds_left, can_extend: canExtend(group, now), host: firstName(host.name), restaurant: { restaurant_id: r.id, name: r.name, cuisine: r.cuisine, rating: r.rating }, full: members.length >= MAX_MEMBERS, mode: group.mode };
-  if (!me) return { ...base, you: null };
+  const out = me ? undefined : removedBy(g, v.token);
+  if (!me) return { ...base, you: null, removed: out ? { note: out.removedNote ?? "" } : null };
 
   const rules = await groupRules(db, g);
   const actor = rules.of(me);

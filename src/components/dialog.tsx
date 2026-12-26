@@ -19,8 +19,8 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   useEffect(() => {
     if (ref.current?.open) return;
     ref.current?.showModal();
-    // The browser picks the first control, which is the ✕ on phones. Start in the content instead.
-    body.current?.querySelector<HTMLElement>("button, input, select, textarea, a[href]")?.focus();
+    // The browser picks the first control, which is the ✕ on phones. Start in the content instead, at [data-first] if there is one.
+    (body.current?.querySelector<HTMLElement>("[data-first]") ?? body.current?.querySelector<HTMLElement>("button, input, select, textarea, a[href]"))?.focus();
   }, []);
   return (
     <dialog
