@@ -8,6 +8,7 @@ import { ConfirmDialog, type Question } from "./confirm-dialog";
 import type { Preview } from "./confirmation";
 import { foodRules } from "./food-rules";
 import { card, GroupFrame } from "./group-frame";
+import { ModeChoice, MODES } from "./group-mode";
 import { Check, Minus, Plus, Star } from "./icons";
 import { STEP_LABEL } from "./order-view";
 import { ALLERGY_ERROR, FoodFields, inputCls } from "./profile-fields";
@@ -59,11 +60,13 @@ export function GroupRoom({ id, me }: { id: string; me: Me }) {
     };
   }, [url]);
 
-  async function act(path: string, method: string, body?: unknown) {
+  /** `first`: something outside this group's own routes, before the group is loaded again. */
+  async function act(path: string, method: string, body?: unknown, first?: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
+      await first?.();
       await load(() => api<GroupView>(`${url}${path}`, { method, body }));
     } catch (e) {
       setError((e as Error).message);
@@ -191,7 +194,7 @@ function Join({ group, me, busy, problem, onJoin }: { group: GroupView; me: Me; 
               Pick your diet.
             </p>
           )}
-          <p className="text-sm text-muted">Genie only shows dishes that are safe for everyone. The group sees the combined food rules, not who they came from.</p>
+          <p className="text-sm text-muted">{group.mode === "shared" ? "Genie only shows dishes that are safe for everyone. The group sees the combined food rules, not who they came from." : "Genie shows you the dishes that are safe for you. The group sees your dishes, not your food rules."}</p>
           <button disabled={busy} className={`w-full ${btn.primary}`}>
             Join the order
           </button>
@@ -202,7 +205,7 @@ function Join({ group, me, busy, problem, onJoin }: { group: GroupView; me: Me; 
   );
 }
 
-type Act = (path: string, method: string, body?: unknown) => Promise<void>;
+type Act = (path: string, method: string, body?: unknown, first?: () => Promise<unknown>) => Promise<void>;
 type RoomProps = { group: JoinedGroup; url: string; busy: boolean; problem: React.ReactNode; act: Act; load: (request: () => Promise<GroupView>) => Promise<void> };
 
 function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
@@ -221,6 +224,15 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
       no: name ? "Keep them" : "Stay",
       onYes: () => void act(`/members?id=${id}`, "DELETE"),
     });
+  const askToCancel = (orderId: string) =>
+    setQuestion({
+      title: "Cancel this order?",
+      text: "The group opens again with everyone's dishes, so you can all change them and order again.",
+      yes: "Cancel order",
+      no: "Keep it",
+      onYes: () =>
+        void act("", "GET", undefined, () => api(`/api/orders/${encodeURIComponent(orderId)}/cancel`, { method: "POST" })),
+    });
   const rules = foodRules({ ...g.rules, city: "", budget: 0 }).slice(g.rules.diet === "nonveg" ? 1 : 0, -2); // "non-veg" rules nothing out
 
   return (
@@ -236,10 +248,27 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
             {g.order.status === "CANCELLED" ? "This order was cancelled." : g.order.status === "DELIVERED" ? "Delivered. Enjoy!" : `${g.order.status === "PLACED" ? "Order placed" : STEP_LABEL[g.order.status]}. About ${g.order.minutes} min to go.`}
           </p>
         )}
+        {host && g.order?.cancel_id && (
+          <button disabled={busy} onClick={() => askToCancel(g.order!.cancel_id!)} className={`mt-2 ${btn.danger}`}>
+            Cancel order
+          </button>
+        )}
+        {g.cancelled && active && <p role="status" className={`mt-4 ${warnBox}`}>The order was cancelled. Everyone&apos;s dishes are still here{canEdit ? ", and you can change yours" : ""}.</p>}
         {g.state === "ended" && <p className={`mt-4 ${warnBox}`}>This group order has ended. {host ? <Link href="/group" className="font-medium underline underline-offset-4">Start a new one</Link> : "Ask the host for a new link."}</p>}
         {g.closed_reason && active && <p className={`mt-4 ${warnBox}`}>{g.restaurant.name} is closed right now ({g.closed_reason}).</p>}
         {g.hours_warning && active && <p className={`mt-4 ${warnBox}`}>{g.hours_warning}</p>}
         {host && open && <Share />}
+        {active && (
+          <div className={`mt-4 ${card}`}>
+            {host ? (
+              <ModeChoice value={g.mode} busy={busy} onChange={(mode) => void act("/mode", "PUT", { mode })} />
+            ) : (
+              <p role="status" className="text-sm">
+                <span className="font-medium">{MODES[g.mode].name}.</span> <span className="text-muted">{MODES[g.mode].text}</span>
+              </p>
+            )}
+          </div>
+        )}
         {problem}
       </div>
 
@@ -294,7 +323,7 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
           <p className="text-muted">Group budget ₹{g.budget} · Free delivery</p>
           {rules.length > 0 && (
             <div className="mt-4 border-t border-dashed border-line pt-4">
-              <h3 className="text-caption text-muted">Food rules for this group</h3>
+              <h3 className="text-caption text-muted">{g.mode === "shared" ? "Food rules for this group" : "Your food rules"}</h3>
               <ul className="mt-2 space-y-1">
                 {rules.map((r) => (
                   <li key={r} className="flex gap-2">
@@ -319,13 +348,13 @@ function Room({ group: g, url, busy, problem, act, load }: RoomProps) {
 
       {canEdit && (
         <section aria-label="Menu" className="min-w-0">
-          <h2 className="font-display text-heading">Safe for everyone here</h2>
+          <h2 className="font-display text-heading">{g.mode === "shared" ? "Safe for everyone here" : "Safe for you"}</h2>
           {g.hidden > 0 && (
             <p className="mt-1 text-sm text-muted">
-              {g.hidden} {g.hidden === 1 ? "dish is" : "dishes are"} hidden because someone in the group can&apos;t have {g.hidden === 1 ? "it" : "them"}.
+              {g.hidden} {g.hidden === 1 ? "dish is" : "dishes are"} hidden because {g.mode === "shared" ? "someone in the group" : "you"} can&apos;t have {g.hidden === 1 ? "it" : "them"}.
             </p>
           )}
-          {!g.menu.length && <p className={`mt-4 ${warnBox}`}>Nothing on this menu is safe for everyone. {host ? "Start a new group at another restaurant." : "Ask the host to pick another restaurant."}</p>}
+          {!g.menu.length && <p className={`mt-4 ${warnBox}`}>Nothing on this menu is safe for {g.mode === "shared" ? "everyone" : "you"}. {g.mode === "individual" ? "" : host ? "Start a new group at another restaurant." : "Ask the host to pick another restaurant."}</p>}
           <ul className={`mt-4 divide-y divide-line ${card} py-0!`}>
             {g.menu.map((d) => {
               const n = mine.get(d.dish_id) ?? 0;
@@ -397,7 +426,7 @@ function Share() {
   );
 }
 
-const contents = (g: JoinedGroup) => JSON.stringify([g.members.map((m) => m.items.map((i) => [i.dish_id, i.quantity])), g.rules]);
+const contents = (g: JoinedGroup) => JSON.stringify([g.members.map((m) => m.items.map((i) => [i.dish_id, i.quantity])), g.rules, g.mode]);
 
 /** Review, then yes, then a second yes above ₹2,000 or over budget. The server enforces each step. */
 function HostOrder({ group: g, url, load }: Pick<RoomProps, "group" | "url" | "load">) {
@@ -455,6 +484,7 @@ function HostOrder({ group: g, url, load }: Pick<RoomProps, "group" | "url" | "l
             ₹{p.total} from {p.restaurant.name}, in about {p.eta_minutes} min
           </p>
           <p className="text-muted">To: {p.delivery_address}</p>
+          {g.mode === "individual" && g.members.length > 1 && <p className="mt-2 text-muted">Each dish was checked only for the person who picked it.</p>}
           {p.over_budget && <p className={`mt-2 ${warnBox}`}>₹{p.total - p.budget} over the ₹{p.budget} group budget</p>}
           {again && <p role="status" className="mt-2 font-medium">{p.high_value ? `₹${p.total} is a large order. Place it anyway?` : "This is over the group budget. Place it anyway?"}</p>}
           <div className="mt-3 flex flex-wrap gap-2">

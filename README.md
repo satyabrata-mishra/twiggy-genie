@@ -22,7 +22,7 @@ How it fits together, the data model and the trade-offs are in [ARCHITECTURE.md]
 npm install
 npm run db:setup   # migrates + seeds 120 restaurants / 3,000 dishes + demo users
 npm run dev        # http://localhost:3000
-npm test           # 584 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
+npm test           # 592 tests: kernel, auth, commerce, MCP end-to-end, Genie order gate, eval scoring
 ```
 
 The chat and voice input need `GROQ_API_KEY` in `.env.local` (copy `.env.example`). Everything else runs without it.
@@ -281,11 +281,15 @@ These are public demo accounts, created by `npm run db:setup`.
 
 Log in, choose **Order with friends**, pick a restaurant and share the link. Friends open it without an account, give their name, diet and allergies, and add dishes. To try it alone, open the link in a private window.
 
-- **Safe for everyone:** the group's food rules are combined (strictest diet, all allergies), and the menu shows only dishes that fit. So one vegetarian makes the whole order vegetarian, because the food is shared.
-- **Someone joins late with an allergy:** dishes already added that they can't have are marked, and the order is blocked until those are taken off.
+- **Two modes, switched by the host:**
+  - **Individual plates** (the default): each person's menu hides only what *they* can't have, so one allergy doesn't change anyone else's menu. Every dish is checked for the person who picked it, so check before you share food.
+  - **Shared table:** the group's food rules are combined (strictest diet, all allergies), and everyone sees only dishes that fit. So one vegetarian makes the whole order vegetarian, because the food is shared.
+- **Switching with dishes already added:** dishes that don't fit the new mode are marked, and the order is blocked until those are taken off.
+- **Someone joins a shared table late with an allergy:** dishes already added that they can't have are marked, and the order is blocked until those are taken off.
 - **Who owes what:** each person's share is their own dishes. Delivery is free, so the shares add up to the total.
 - **Only the host orders:** with the same summary, confirmation id and second yes above ₹2,000 or the group's budget. If anyone changes a dish after the review, the host has to review again.
-- **Privacy:** friends see the combined rules, not whose they are, and never the address. In a group of two, that is easy to work out.
+- **After the order:** nobody can add or change a dish. If the host cancels it, the same group opens again for at least 5 minutes with everyone's dishes, and everyone can change theirs. Ordering again needs a new review and a new yes.
+- **Privacy:** nobody sees the address or anyone else's food rules. At a shared table friends see the combined rules, not whose they are. In a group of two, that is easy to work out.
 - **Time limit:** the host chooses how long friends have, from 3 to 15 minutes, and can add 5 minutes (never more than 15 left) or close the link at any moment. Everyone sees the same countdown, set by the server. When it ends or the host closes the link, friends can't change anything and the host has 30 more minutes to review and order. Nothing is ordered by itself. The host can also open the link again in that time.
 
 A group has room for 12 people. The code is in `src/lib/commerce/groups.ts`.
@@ -306,7 +310,7 @@ A group has room for 12 people. The code is in `src/lib/commerce/groups.ts`.
 | Bonus | Voice in and out | ✅ Tested with synthetic English speech; not yet with a real microphone |
 | Bonus | Hinglish | ✅ |
 | Bonus | Time-of-day and weather suggestions | ✅ |
-| Bonus | Group orders from a shared link, safe for everyone in the group | ✅ |
+| Bonus | Group orders from a shared link, individual or shared food rules | ✅ |
 
 ## AI usage log
 

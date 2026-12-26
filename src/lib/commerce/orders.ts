@@ -7,6 +7,7 @@ import { cartHash, lockCart, priceCart, requireDelivers, DELIVERY_FEE } from "./
 import { hoursNote, loadCatalogue } from "./catalogue";
 import type { Actor } from "./context";
 import { CommerceError } from "./errors";
+import { reopenGroupOf } from "./reopen-group";
 import { CANCELLABLE, deriveStatus, trackingView } from "./status";
 
 /** Shared checks for preview and place: the cart must be orderable right now. */
@@ -245,11 +246,15 @@ export async function cancelOrder(actor: Actor, orderId: string, now = new Date(
     );
   }
   const db = await getDb();
-  const [updated] = await db
-    .update(orders)
-    .set({ cancelledAt: now })
-    .where(and(eq(orders.id, o.id), isNull(orders.cancelledAt)))
-    .returning();
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(orders)
+      .set({ cancelledAt: now })
+      .where(and(eq(orders.id, o.id), isNull(orders.cancelledAt)))
+      .returning();
+    if (row) await reopenGroupOf(tx, row, now);
+    return row;
+  });
   if (!updated) throw new CommerceError("CANNOT_CANCEL", "This order is already cancelled.", { status: "CANCELLED" });
   return orderView(updated, now, await restaurantName(o.restaurantId));
 }

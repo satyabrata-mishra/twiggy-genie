@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
 import type { ProfileData } from "@/lib/auth/profile";
 import { generateToken, hashToken, randomId } from "@/lib/auth/tokens";
 import { getDb, type DB } from "@/lib/db";
-import { cartItems, carts, groupItems, groupMembers, groups, orderPreviews, orders, profiles, users, type Diet, type Dish } from "@/lib/db/schema";
+import { cartItems, carts, groupItems, groupMembers, groups, orderPreviews, orders, profiles, users, type Diet, type Dish, type GroupMode } from "@/lib/db/schema";
 import { checkDish, MAX_QUANTITY_PER_LINE, stricterDiet, uncheckedAllergens } from "@/lib/kernel";
 import { cartHash, lockCart, requireDelivers } from "./cart";
 import { getDish, getMenu, getRestaurant, loadCatalogue, restaurantOpen } from "./catalogue";
@@ -14,9 +14,10 @@ import { minutesLeft } from "./status";
 /**
  * Group orders: friends add dishes from a shared link, and the host orders for everyone.
  *
- * The food is shared, so every dish has to be safe for everyone. The members' rules are combined
- * into one Actor (strictest diet, all allergies), and the usual kernel, cart, preview_order and
- * place_order code runs with it. A group adds no second way to place an order.
+ * The host picks whose rules a dish has to fit. "individual": those of the person who wants it, so
+ * one allergy hides nothing from the others. "shared": everyone's (strictest diet, all allergies).
+ * Either way the rules become an Actor for the usual kernel, cart, preview_order and place_order
+ * code. A group adds no second way to place an order.
  */
 export const GROUP_MINUTES = { min: 3, max: 15 };
 export const EXTEND_MINUTES = 5;
@@ -42,19 +43,36 @@ async function load(db: DB | Tx, id: string, lock = false) {
   if (!group) throw notFound();
   const members = await db.select().from(groupMembers).where(eq(groupMembers.groupId, id)).orderBy(asc(groupMembers.createdAt));
   const items = members.length ? await db.select().from(groupItems).where(inArray(groupItems.memberId, members.map((m) => m.id))) : [];
-  const [order] = group.previewId ? await db.select().from(orders).where(eq(orders.previewId, group.previewId)) : [];
-  return { group, members, items, order };
+  const [latest] = group.previewId ? await db.select().from(orders).where(eq(orders.previewId, group.previewId)) : [];
+  // Cancelled: the group carries on with the same dishes (see reopen-group.ts).
+  return { group, members, items, order: latest?.cancelledAt ? undefined : latest, cancelled: !!latest?.cancelledAt };
 }
 type Loaded = Awaited<ReturnType<typeof load>>;
 
-/** The host's account and address, with everyone's food rules on top. It can only be stricter than the host's own profile. */
-async function groupActor(db: DB | Tx, { group, members }: Pick<Loaded, "group" | "members">): Promise<Actor> {
+const looserDiet = (a: Diet, b: Diet): Diet => (stricterDiet(a, b) === a ? b : a);
+
+type Member = Loaded["members"][number];
+/**
+ * Actors with the host's account and address, and the food rules of:
+ * `of(member)`: whoever a dish is for. In a shared group that is everyone.
+ * `order`: the order as a whole. In an individual group one person's dish may break another's rules,
+ * so this has only the rules that all of them share. It is never enough by itself: problemsIn
+ * checks each person's dishes against their own rules before a review and again before the order.
+ */
+async function groupRules(db: DB | Tx, { group, members }: Pick<Loaded, "group" | "members">): Promise<{ of: (m: Member) => Actor; order: Actor }> {
   const [host] = await db.select().from(profiles).where(eq(profiles.userId, group.hostId));
   if (!host) throw notFound();
+  const actor = (diet: Diet, allergens: string[], stated?: string[]): Actor => ({ userId: group.hostId, profile: { ...host, diet, allergens, budget: group.budget }, stated });
   const friends = members.filter((m) => m.userId !== group.hostId);
-  const theirs = [...new Set(friends.flatMap((m) => m.allergens))].filter((a) => !host.allergens.includes(a));
-  const diet = friends.reduce<Diet>((d, m) => stricterDiet(d, m.diet), host.diet);
-  return { userId: group.hostId, profile: { ...host, diet, allergens: [...host.allergens, ...theirs], budget: group.budget }, stated: theirs };
+  if (group.mode === "shared") {
+    const theirs = [...new Set(friends.flatMap((m) => m.allergens))].filter((a) => !host.allergens.includes(a));
+    const all = actor(friends.reduce<Diet>((d, m) => stricterDiet(d, m.diet), host.diet), [...host.allergens, ...theirs], theirs);
+    return { of: () => all, order: all };
+  }
+  return {
+    of: (m) => (m.userId === group.hostId ? actor(host.diet, host.allergens) : actor(m.diet, m.allergens)),
+    order: actor(friends.reduce<Diet>((d, m) => looserDiet(d, m.diet), host.diet), host.allergens.filter((a) => friends.every((m) => m.allergens.includes(a)))),
+  };
 }
 
 const memberOf = ({ group, members }: Pick<Loaded, "group" | "members">, v: Visitor) =>
@@ -75,12 +93,25 @@ function requireHost({ group }: Loaded, v: Visitor) {
   if (v.userId !== group.hostId) throw new CommerceError("NOT_ALLOWED", "Only the host can do that.");
 }
 
-/** Named after the rule, not the person: whose allergy it is stays private. */
-function problemWith(actor: Actor, dish: Dish): string | null {
+/** Whose allergy it is stays private: a shared group names the rule, not the person, and an individual one the person, not the rule. */
+function problemWith(actor: Actor, dish: Dish, whose: "everyone" | "yours" | { name: string }): string | null {
   const v = checkDish(policyOf(actor), dish).violations;
+  if (!v.length) return null;
+  if (typeof whose === "object") return `${dish.name} doesn't fit ${whose.name}'s food rules.`;
   const found = v.flatMap((x) => (x.code === "ALLERGEN_CONFLICT" ? x.allergens : []));
-  if (found.length) return `${dish.name} contains ${found.join(", ").replaceAll("_", " ")}, which someone here can't have.`;
-  return v.length ? `${dish.name} doesn't fit everyone's diet.` : null;
+  if (found.length) return `${dish.name} contains ${found.join(", ").replaceAll("_", " ")}, which ${whose === "yours" ? "you" : "someone here"} can't have.`;
+  return `${dish.name} doesn't fit ${whose === "yours" ? "your" : "everyone's"} diet.`;
+}
+const whoseRules = (group: Group, m: Member, me: Member) => (group.mode === "shared" ? "everyone" : m.id === me.id ? "yours" : { name: m.name });
+
+/** Every dish in the group that the person it is for can't have. */
+async function problemsIn({ group, members, items }: Loaded, rules: Awaited<ReturnType<typeof groupRules>>, me: Member) {
+  const cat = await loadCatalogue();
+  const found = members.flatMap((m) => items.filter((i) => i.memberId === m.id).flatMap((i) => problemWith(rules.of(m), cat.dishes.get(i.dishId)!, whoseRules(group, m, me)) ?? []));
+  return [...new Set(found)];
+}
+function requireSafe(problems: string[]) {
+  if (problems.length) throw new CommerceError("GROUP_UNSAFE", `${problems.join(" ")} Take it off before you order.`);
 }
 
 /** One line per dish, whoever added it. */
@@ -91,7 +122,7 @@ function merged(items: Loaded["items"]) {
 }
 
 /** Any earlier group of this host ends. Dishes already in their cart come along if they are from this restaurant. */
-export async function startGroup(host: Actor, name: string, input: { restaurant_id: string; budget: number; minutes: number }, now = new Date()): Promise<{ id: string }> {
+export async function startGroup(host: Actor, name: string, input: { restaurant_id: string; budget: number; minutes: number; mode?: GroupMode }, now = new Date()): Promise<{ id: string }> {
   const r = await getRestaurant(input.restaurant_id);
   requireDelivers(r, host.profile.city);
   const open = restaurantOpen(r, now);
@@ -102,7 +133,7 @@ export async function startGroup(host: Actor, name: string, input: { restaurant_
   await db.transaction(async (tx) => {
     const over = new Date(now.getTime() - HOST_EXTRA_MINUTES * MINUTE);
     await tx.update(groups).set({ expiresAt: over }).where(and(eq(groups.hostId, host.userId), gt(groups.expiresAt, over)));
-    await tx.insert(groups).values({ id, hostId: host.userId, restaurantId: r.id, budget: input.budget, expiresAt: new Date(now.getTime() + input.minutes * MINUTE), createdAt: now });
+    await tx.insert(groups).values({ id, hostId: host.userId, restaurantId: r.id, budget: input.budget, mode: input.mode ?? "individual", expiresAt: new Date(now.getTime() + input.minutes * MINUTE), createdAt: now });
     const [me] = await tx.insert(groupMembers).values({ groupId: id, userId: host.userId, name: firstName(name), diet: host.profile.diet, allergens: host.profile.allergens, createdAt: now }).returning();
     const inCart = (await tx.select().from(cartItems).where(eq(cartItems.userId, host.userId))).filter((i) => {
       const d = cat.dishes.get(i.dishId);
@@ -153,8 +184,7 @@ export async function setGroupItem(id: string, v: Visitor, input: { dish_id: str
       return;
     }
     if (dish.restaurantId !== g.group.restaurantId) throw new CommerceError("INVALID_INPUT", "That dish is from another restaurant.");
-    const actor = await groupActor(tx, g);
-    const problem = problemWith(actor, dish);
+    const problem = problemWith((await groupRules(tx, g)).of(me), dish, whoseRules(g.group, me, me));
     if (problem) throw new CommerceError("GROUP_UNSAFE", problem);
     const others = g.items.filter((i) => i.dishId === dish.id && i.memberId !== target.id).reduce((n, i) => n + i.quantity, 0);
     if (others + input.quantity > MAX_QUANTITY_PER_LINE) throw new CommerceError("INVALID_INPUT", `At most ${MAX_QUANTITY_PER_LINE} of one dish per order.`);
@@ -175,6 +205,17 @@ export async function removeMember(id: string, v: Visitor, memberId: string, now
     const target = g.members.find((m) => m.id === memberId);
     if (target?.userId === g.group.hostId) throw new CommerceError("INVALID_INPUT", "The host can't leave their own group.");
     await tx.delete(groupMembers).where(and(eq(groupMembers.id, memberId), eq(groupMembers.groupId, id)));
+  });
+}
+
+/** Dishes that don't fit the new mode stay, marked, and block the order until someone takes them off. */
+export async function setGroupMode(id: string, v: Visitor, mode: GroupMode, now = new Date()) {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const g = await load(tx, id, true);
+    requireHost(g, v);
+    requireOpen(g, v, now);
+    await tx.update(groups).set({ mode }).where(eq(groups.id, id));
   });
 }
 
@@ -207,7 +248,6 @@ export async function closeGroup(id: string, v: Visitor, now = new Date()) {
 
 /** Puts everyone's dishes in the host's cart, replacing what was there, and previews it like any other order. */
 export async function previewGroup(id: string, v: Visitor, now = new Date()) {
-  const cat = await loadCatalogue();
   const db = await getDb();
   const actor = await db.transaction(async (tx) => {
     const g = await load(tx, id, true);
@@ -215,15 +255,14 @@ export async function previewGroup(id: string, v: Visitor, now = new Date()) {
     requireOpen(g, v, now);
     const lines = merged(g.items);
     if (!lines.length) throw new CommerceError("INVALID_INPUT", "Nobody has added a dish yet.");
-    const everyone = await groupActor(tx, g);
+    const rules = await groupRules(tx, g);
     // Someone may have joined with a new allergy after a dish was added.
-    const problems = lines.flatMap((l) => problemWith(everyone, cat.dishes.get(l.dishId)!) ?? []);
-    if (problems.length) throw new CommerceError("GROUP_UNSAFE", `${problems.join(" ")} Take it off before you order.`);
+    requireSafe(await problemsIn(g, rules, memberOf(g, v)!));
     await lockCart(tx, g.group.hostId);
     await tx.delete(cartItems).where(eq(cartItems.userId, g.group.hostId));
     await tx.insert(cartItems).values(lines.map((l) => ({ userId: g.group.hostId, ...l })));
     await tx.update(carts).set({ restaurantId: g.group.restaurantId, updatedAt: now }).where(eq(carts.userId, g.group.hostId));
-    return everyone;
+    return rules.order;
   });
   const preview = await previewOrder(actor, now);
   await db.transaction(async (tx) => {
@@ -241,8 +280,10 @@ export async function placeGroupOrder(id: string, v: Visitor, { avoid_allergens,
     requireHost(g, v);
     requireOpen(g, v, now);
     if (!g.group.previewId || g.group.previewId !== input.confirmation_id) throw new CommerceError("CONFIRMATION_INVALID", "Review the order again first.");
+    const rules = await groupRules(tx, g);
+    if (g.group.mode === "individual") requireSafe(await problemsIn(g, rules, memberOf(g, v)!)); // placeOrder can't tell whose dish is whose
     await tx.update(groups).set({ lockedAt: now }).where(eq(groups.id, id));
-    return { actor: avoiding(await groupActor(tx, g), avoid_allergens), hash: cartHash(g.group.restaurantId, merged(g.items)) };
+    return { actor: avoiding(rules.order, avoid_allergens), hash: cartHash(g.group.restaurantId, merged(g.items)) };
   });
   try {
     const preview = await db.query.orderPreviews.findFirst({ where: eq(orderPreviews.id, input.confirmation_id) });
@@ -258,7 +299,7 @@ export async function placeGroupOrder(id: string, v: Visitor, { avoid_allergens,
 export async function viewGroup(id: string, v: Visitor, now = new Date()) {
   const db = await getDb();
   const g = await load(db, id);
-  const { group, members, items, order } = g;
+  const { group, members, items, order, cancelled } = g;
   const cat = await loadCatalogue();
   const r = await getRestaurant(group.restaurantId);
   const me = memberOf(g, v);
@@ -266,10 +307,12 @@ export async function viewGroup(id: string, v: Visitor, now = new Date()) {
   const state: "open" | "time_up" | "placing" | "ordered" | "ended" = order ? "ordered" : hasEnded(group, now) ? "ended" : isLocked(group, now) ? "placing" : group.expiresAt <= now ? "time_up" : "open";
   // Seconds, not a clock time: a phone set to the wrong time still counts down with everyone else.
   const seconds_left = Math.max(0, Math.ceil((group.expiresAt.getTime() - now.getTime()) / 1000));
-  const base = { id, state, seconds_left, can_extend: canExtend(group, now), host: firstName(host.name), restaurant: { restaurant_id: r.id, name: r.name, cuisine: r.cuisine, rating: r.rating }, full: members.length >= MAX_MEMBERS };
+  const base = { id, state, seconds_left, can_extend: canExtend(group, now), host: firstName(host.name), restaurant: { restaurant_id: r.id, name: r.name, cuisine: r.cuisine, rating: r.rating }, full: members.length >= MAX_MEMBERS, mode: group.mode };
   if (!me) return { ...base, you: null };
 
-  const actor = await groupActor(db, g);
+  const rules = await groupRules(db, g);
+  const actor = rules.of(me);
+  const isHost = me.userId === group.hostId;
   const menu = await getMenu(actor, r.id, {}, now);
   // Once ordered, the prices are the ones that were ordered at.
   const paid = new Map(order?.lines.map((l) => [l.dishId, l.unitPrice]));
@@ -280,7 +323,7 @@ export async function viewGroup(id: string, v: Visitor, now = new Date()) {
       .map((i) => {
         const d = cat.dishes.get(i.dishId)!;
         const price = paid.get(d.id) ?? d.price;
-        return { dish_id: d.id, name: d.name, quantity: i.quantity, unit_price: price, line_total: price * i.quantity, problem: order ? null : problemWith(actor, d) };
+        return { dish_id: d.id, name: d.name, quantity: i.quantity, unit_price: price, line_total: price * i.quantity, problem: order ? null : problemWith(rules.of(m), d, whoseRules(group, m, me)) };
       });
     // Delivery is free, so what someone owes is exactly their own dishes, and the shares add up to the total.
     return { member_id: m.id, name: m.name, is_host: m.userId === group.hostId, items: lines, owes: lines.reduce((s, l) => s + l.line_total, 0) };
@@ -289,7 +332,10 @@ export async function viewGroup(id: string, v: Visitor, now = new Date()) {
   const track = order ? orderView(order, now, r.name) : null;
   return {
     ...base,
-    you: { member_id: me.id, is_host: me.userId === group.hostId },
+    you: { member_id: me.id, is_host: isHost },
+    /** The last order was cancelled, and there is no new summary yet. */
+    cancelled,
+    /** The ones this person's menu follows: their own, or everyone's. */
     rules: { diet: actor.profile.diet, allergens: actor.profile.allergens },
     unchecked: uncheckedAllergens(actor.profile.allergens),
     /** For the host, once the time is up. */
@@ -301,7 +347,7 @@ export async function viewGroup(id: string, v: Visitor, now = new Date()) {
     hours_warning: menu.restaurant.hours_warning ?? null,
     menu: [...menu.dishes].sort((a, b) => b.rating - a.rating).map((d) => ({ dish_id: d.dish_id, name: d.name, price: d.price, rating: d.rating, spice_level: d.spice_level, veg_type: d.veg_type })),
     hidden: menu.hidden_for_safety.count,
-    order: track && { status: track.status, minutes: minutesLeft(track, track.seconds_remaining) },
+    order: track && { status: track.status, minutes: minutesLeft(track, track.seconds_remaining), cancel_id: isHost && track.can_cancel ? track.order_id : null },
   };
 }
 export type GroupView = Awaited<ReturnType<typeof viewGroup>>;

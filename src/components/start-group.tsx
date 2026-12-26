@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import type { GroupMode } from "@/lib/db/schema";
 import { api } from "./api";
 import { card, GroupFrame } from "./group-frame";
+import { ModeChoice } from "./group-mode";
 import { chip, inputCls } from "./profile-fields";
 import { btn, errorBox, warnBox } from "./ui";
 
@@ -16,6 +18,7 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
   const [place, setPlace] = useState(places.find((p) => p.id === cart?.restaurant)?.id ?? places[0]?.id ?? "");
   const [limit, setLimit] = useState(String(budget));
   const [time, setTime] = useState("5");
+  const [mode, setMode] = useState<GroupMode>("individual");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const picked = places.find((p) => p.id === place);
@@ -25,7 +28,7 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
     setBusy(true);
     setError(null);
     try {
-      const { id } = await api<{ id: string }>("/api/groups", { method: "POST", body: { restaurant_id: place, budget: Number(limit), minutes: Number(time) } });
+      const { id } = await api<{ id: string }>("/api/groups", { method: "POST", body: { restaurant_id: place, budget: Number(limit), minutes: Number(time), mode } });
       router.push(`/group/${id}`);
     } catch (err) {
       setError((err as Error).message);
@@ -37,7 +40,7 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
     <GroupFrame back>
       <main className="mx-auto max-w-xl">
         <h1 className="mt-6 font-display text-title text-balance">Order with friends</h1>
-        <p className="mt-2 text-muted">Pick a restaurant and share the link. Friends add their own dishes without an account. Genie only shows food that&apos;s safe for everyone, and you place the order.</p>
+        <p className="mt-2 text-muted">Pick a restaurant and share the link. Friends add their own dishes without an account. Genie hides what they can&apos;t eat, and you place the order.</p>
         {open && (
           <p className={`mt-6 ${warnBox}`}>
             You have an open group order at {open.restaurant}.{" "}
@@ -64,6 +67,7 @@ export function StartGroup({ minutes, places, city, budget, cart, open }: Props)
               Budget for the whole group (₹)
               <input type="number" min={1} max={100000} required className={inputCls} value={limit} onChange={(e) => setLimit(e.target.value)} />
             </label>
+            <ModeChoice value={mode} onChange={setMode} />
             <fieldset>
               <legend className="text-sm font-medium">Time to add dishes</legend>
               <div className="mt-2 flex flex-wrap items-center gap-2">

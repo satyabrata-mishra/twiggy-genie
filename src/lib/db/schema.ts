@@ -195,6 +195,10 @@ export const orders = pgTable(
 
 // ---------- Group orders ----------
 
+/** Whose food rules a dish has to fit: those of the person who wants it, or everyone's. */
+export const GROUP_MODES = ["individual", "shared"] as const;
+export type GroupMode = (typeof GROUP_MODES)[number];
+
 /** Friends add dishes from a shared link. The id is the secret in that link. Only the host can order. */
 export const groups = pgTable(
   "groups",
@@ -207,7 +211,9 @@ export const groups = pgTable(
       .notNull()
       .references(() => restaurants.id),
     budget: integer("budget").notNull(),
-    /** The host's latest summary. The group is ordered once an order exists for it. */
+    /** Groups from before there was a choice promised food that is safe for everyone. */
+    mode: text("mode").$type<GroupMode>().notNull().default("shared"),
+    /** The host's latest summary. The group is ordered while an order exists for it that isn't cancelled. */
     previewId: text("preview_id").references(() => orderPreviews.id),
     /** Set while the order is being placed, so nobody can add a dish that would be left out. */
     lockedAt: timestamp("locked_at", { withTimezone: true }),

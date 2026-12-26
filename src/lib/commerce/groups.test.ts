@@ -5,8 +5,9 @@ import { profileInputSchema } from "@/lib/auth/profile";
 import { createEvalUser, getProfile } from "@/lib/auth/users";
 import { getDb } from "@/lib/db";
 import { groupMembers, groups } from "@/lib/db/schema";
-import { addToCart, cancelOrder, listOrders, searchRestaurants, viewCart, type Actor } from "@/lib/commerce";
-import { closeGroup, extendGroup, GROUP_MINUTES, HOST_EXTRA_MINUTES, joinGroup, MAX_MEMBERS, openGroupOf, placeGroupOrder, previewGroup, removeMember, setGroupItem, startGroup, viewGroup, type JoinedGroup, type Visitor } from "./groups";
+import { addToCart, cancelOrder, listOrders, previewOrder, searchRestaurants, viewCart, type Actor } from "@/lib/commerce";
+import { REOPEN_MINUTES } from "./reopen-group";
+import { closeGroup, extendGroup, GROUP_MINUTES, HOST_EXTRA_MINUTES, joinGroup, MAX_MEMBERS, openGroupOf, placeGroupOrder, previewGroup, removeMember, setGroupItem, setGroupMode, startGroup, viewGroup, type JoinedGroup, type Visitor } from "./groups";
 
 /** Runs just before an order is placed, to act as something happening meanwhile. */
 const meanwhile = vi.hoisted(() => ({ run: async () => {} }));
@@ -23,7 +24,7 @@ type Raw = { id: string; restaurant_id: string; name: string; veg_type: string; 
 const dishes = raw as Raw[];
 const food = (diet: string, allergens: string[] = []) => profileInputSchema.parse({ diet, allergens, city: "Delhi" });
 
-async function setup(profile: object = {}, budget = 1900) {
+async function setup(profile: object = {}, budget = 1900, mode: "individual" | "shared" = "shared") {
   const { userId } = await createEvalUser(profileInputSchema.parse({ diet: "nonveg", allergens: [], city: "Delhi", budget: 900, address: "12 Lodhi Road", ...profile }));
   const actor: Actor = { userId, profile: (await getProfile(userId))! };
   // An open restaurant with dairy, dairy-free and meat dishes, so every rule has something to hide.
@@ -32,7 +33,7 @@ async function setup(profile: object = {}, budget = 1900) {
   const dairyFree = (d: Raw) => !d.allergens.includes("dairy") && !/paneer|butter|cream|malai|curd|cheese|milk|kheer|lassi|raita|khoya|rabri|ghee/i.test(d.name);
   const restaurant = found.find((id) => menuOf(id).some((d) => d.allergens.includes("dairy")) && menuOf(id).some((d) => d.veg_type === "nonveg") && menuOf(id).filter((d) => d.veg_type === "veg" && dairyFree(d)).length >= 2)!;
   const menu = menuOf(restaurant);
-  const { id } = await startGroup(actor, "Asha", { restaurant_id: restaurant, budget, minutes: 10 });
+  const { id } = await startGroup(actor, "Asha", { restaurant_id: restaurant, budget, minutes: 10, mode });
   const host: Visitor = { userId };
   const join = async (name: string, diet = "nonveg", allergens: string[] = []): Promise<Visitor> => ({ token: await joinGroup(id, { name, ...food(diet, allergens) }) });
   const view = async (v: Visitor = host) => (await viewGroup(id, v)) as JoinedGroup;
@@ -92,6 +93,83 @@ describe("everyone's food rules", () => {
     const g = await setup();
     await g.join("Ravi", "nonveg", ["sesame"]);
     expect((await g.view()).unchecked).toEqual(["sesame"]);
+  });
+});
+
+describe("individual plates", () => {
+  const individual = (profile: object = {}) => setup(profile, 1900, "individual");
+  const ids = (v: JoinedGroup) => v.menu.map((d) => d.dish_id);
+
+  it("are the default, and hide a dish only from the person who can't have it", async () => {
+    const g = await individual();
+    const ravi = await g.join("Ravi", "nonveg", ["dairy"]);
+    const meera = await g.join("Meera", "veg");
+    const [host, r, m] = [await g.view(), await g.view(ravi), await g.view(meera)];
+    expect(ids(host)).toEqual(expect.arrayContaining([g.dairy.id, g.meat.id]));
+    expect(host.hidden).toBe(0);
+    expect(ids(r)).not.toContain(g.dairy.id);
+    expect(ids(m)).not.toContain(g.meat.id);
+    expect([r.rules, m.rules]).toEqual([{ diet: "nonveg", allergens: ["dairy"] }, { diet: "veg", allergens: [] }]);
+    const byId = new Map(dishes.map((d) => [d.id, d]));
+    for (const id of ids(r)) expect(byId.get(id)!.allergens).not.toContain("dairy");
+    for (const id of ids(m)) expect(byId.get(id)!.veg_type).toBe("veg");
+    const plain = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: 10 });
+    expect((await viewGroup(plain.id, g.host)).mode).toBe("individual");
+  });
+
+  it("are refused by the server too when they break the person's own rules", async () => {
+    const g = await individual({ diet: "veg" });
+    const ravi = await g.join("Ravi", "nonveg", ["dairy"]);
+    await expect(setGroupItem(g.id, ravi, { dish_id: g.dairy.id, quantity: 1 })).rejects.toMatchObject({ code: "GROUP_UNSAFE", message: expect.stringContaining("you can't have") });
+    await expect(setGroupItem(g.id, g.host, { dish_id: g.meat.id, quantity: 1 })).rejects.toMatchObject({ code: "GROUP_UNSAFE" });
+  });
+
+  it("can be ordered together, also what the host can't have", async () => {
+    const g = await individual({ diet: "veg" });
+    const ravi = await g.join("Ravi", "nonveg", ["dairy"]);
+    const meera = await g.join("Meera", "veg");
+    await setGroupItem(g.id, ravi, { dish_id: g.meat.id, quantity: 1 });
+    await setGroupItem(g.id, meera, { dish_id: g.dairy.id, quantity: 1 }).catch(async () => setGroupItem(g.id, meera, { dish_id: g.plain.id, quantity: 1 })); // the dairy dish may not be veg
+    const p = await previewGroup(g.id, g.host);
+    expect(p.items.map((i) => i.dish_id)).toContain(g.meat.id);
+    // Ordered through the group only. For the host alone, the same cart is still refused.
+    await expect(previewOrder(g.actor)).rejects.toMatchObject({ code: "DIET_CONFLICT" });
+    expect((await placeGroupOrder(g.id, g.host, p)).total).toBe(p.total);
+  });
+
+  it("are checked again, per person, right before the order", async () => {
+    const g = await individual();
+    const ravi = await g.join("Ravi");
+    await setGroupItem(g.id, ravi, { dish_id: g.dairy.id, quantity: 1 });
+    const p = await previewGroup(g.id, g.host);
+    const raviId = (await g.view(ravi)).you!.member_id;
+    await (await getDb()).update(groupMembers).set({ allergens: ["dairy"] }).where(eq(groupMembers.id, raviId));
+    await expect(placeGroupOrder(g.id, g.host, p)).rejects.toMatchObject({ code: "GROUP_UNSAFE" });
+    await expect(previewGroup(g.id, g.host)).rejects.toMatchObject({ code: "GROUP_UNSAFE" });
+    const seenByHost = JSON.stringify((await g.view()).members);
+    expect(seenByHost).toContain("Ravi's food rules");
+    expect(seenByHost).not.toContain("dairy"); // what the rule is stays private
+    expect(await listOrders(g.actor)).toEqual([]);
+  });
+
+  it("can be switched by the host only, and dishes that no longer fit block the order", async () => {
+    const g = await individual();
+    const ravi = await g.join("Ravi", "nonveg", ["dairy"]);
+    await setGroupItem(g.id, g.host, { dish_id: g.dairy.id, quantity: 1 });
+    const p = await previewGroup(g.id, g.host);
+    await expect(setGroupMode(g.id, ravi, "shared")).rejects.toMatchObject({ code: "NOT_ALLOWED" });
+    await setGroupMode(g.id, g.host, "shared");
+    const v = await g.view();
+    expect(v.mode).toBe("shared");
+    expect(ids(v)).not.toContain(g.dairy.id);
+    expect(v.members[0].items[0].problem).toContain("someone here can't have");
+    await expect(previewGroup(g.id, g.host)).rejects.toMatchObject({ code: "GROUP_UNSAFE" });
+    await expect(placeGroupOrder(g.id, g.host, p)).rejects.toMatchObject({ code: "ALLERGEN_CONFLICT" });
+    await setGroupMode(g.id, g.host, "individual");
+    expect((await g.view()).members[0].items[0].problem).toBeNull();
+    const { confirmation_id } = await previewGroup(g.id, g.host);
+    await placeGroupOrder(g.id, g.host, { confirmation_id });
+    await expect(setGroupMode(g.id, g.host, "shared")).rejects.toMatchObject({ code: "GROUP_CLOSED" });
   });
 });
 
@@ -194,8 +272,44 @@ describe("placing the order", () => {
     expect(await openGroupOf(g.actor.userId)).toBeNull();
     for (const late of [() => setGroupItem(g.id, ravi, { dish_id: g.plain2.id, quantity: 1 }), () => g.join("Late"), () => previewGroup(g.id, g.host), () => placeGroupOrder(g.id, g.host, { confirmation_id })])
       await expect(late()).rejects.toMatchObject({ code: "GROUP_CLOSED" });
-    await cancelOrder(g.actor, order.order_id);
-    expect((await g.view(ravi)).order!.status).toBe("CANCELLED");
+  });
+
+  it.each(["individual", "shared"] as const)("opens the group again with the same dishes when the order is cancelled (%s)", async (mode) => {
+    const g = await setup({}, 1900, mode);
+    const ravi = await g.join("Ravi");
+    await setGroupItem(g.id, g.host, { dish_id: g.plain.id, quantity: 1 });
+    await setGroupItem(g.id, ravi, { dish_id: g.plain2.id, quantity: 2 });
+    const old = await previewGroup(g.id, g.host);
+    await closeGroup(g.id, g.host);
+    const { order_id } = await placeGroupOrder(g.id, g.host, old);
+    expect((await g.view()).order!.cancel_id).toBe(order_id);
+    expect((await g.view(ravi)).order!.cancel_id).toBeNull(); // only the host can cancel
+    await expect(setGroupItem(g.id, ravi, { dish_id: g.plain2.id, quantity: 3 })).rejects.toMatchObject({ code: "GROUP_CLOSED" });
+
+    await cancelOrder(g.actor, order_id);
+    const seen = await g.view(ravi);
+    expect(seen).toMatchObject({ state: "open", cancelled: true, order: null, total: g.plain.price + 2 * g.plain2.price });
+    expect(seen.seconds_left).toBeGreaterThan(REOPEN_MINUTES * 60 - 10);
+    expect((await openGroupOf(g.actor.userId))!.id).toBe(g.id);
+    await expect(placeGroupOrder(g.id, g.host, old)).rejects.toThrow(); // the old yes doesn't count again
+    expect(await listOrders(g.actor)).toHaveLength(1);
+    await setGroupItem(g.id, ravi, { dish_id: g.plain2.id, quantity: 1 });
+    await setGroupItem(g.id, g.host, { dish_id: g.plain.id, quantity: 3 });
+    await g.join("Meera");
+    const fresh = await previewGroup(g.id, g.host);
+    expect((await g.view(ravi)).cancelled).toBe(false);
+    expect((await placeGroupOrder(g.id, g.host, fresh)).total).toBe(3 * g.plain.price + g.plain2.price);
+    expect((await g.view(ravi)).state).toBe("ordered");
+  });
+
+  it("stays over when the host has started another group before cancelling", async () => {
+    const g = await setup();
+    await setGroupItem(g.id, g.host, { dish_id: g.plain.id, quantity: 1 });
+    const { order_id } = await placeGroupOrder(g.id, g.host, await previewGroup(g.id, g.host));
+    const next = await startGroup(g.actor, "Asha", { restaurant_id: g.restaurant, budget: 900, minutes: 10 }, new Date(Date.now() + 1000));
+    await cancelOrder(g.actor, order_id);
+    expect((await viewGroup(g.id, g.host, new Date(Date.now() + 2000))).state).toBe("ended");
+    expect((await openGroupOf(g.actor.userId))!.id).toBe(next.id);
   });
 
   it("needs a new summary when anyone changes a dish after the review", async () => {

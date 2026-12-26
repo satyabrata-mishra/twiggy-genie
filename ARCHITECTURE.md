@@ -136,9 +136,10 @@ erDiagram
 
 ## Group orders
 
-A group adds no second way to order. `groups.ts` combines everyone's rules into one `Actor`: the host's account and address, the strictest diet, all allergies and the group's budget. The usual kernel, cart, `preview_order` and `place_order` code then runs with it, so the checks are the same as for one person. The MCP tools and Genie don't know about groups.
+A group adds no second way to order. `groups.ts` turns the food rules into an `Actor` with the host's account and address and the group's budget. The usual kernel, cart, `preview_order` and `place_order` code then runs with it. The MCP tools and Genie don't know about groups.
 
-- **Why shared rules, not one check per person:** group food is usually shared, and a mix-up at the table shouldn't be dangerous. The cost is that a non-veg friend can't add chicken when someone is vegetarian.
+- **Whose rules:** the host picks. At a *shared table* the `Actor` has the strictest diet and all allergies, because a mix-up at the table shouldn't be dangerous. With *individual plates* each dish is checked with the rules of the person who picked it: when it is added, at the review and again right before the order. One order can then hold dishes the host can't have, so `place_order` gets only the rules that everyone shares, and the check per person in `groups.ts` is the one that counts. The cost is that a dish isn't safe to pass around, and the page says so.
+- **Cancelling:** `cancelOrder` reopens the group in the same transaction (`reopen-group.ts`), whether the host cancels on the group page, in Genie or through MCP. The dishes were never deleted. A used confirmation id stays used, so the new order needs a new summary.
 - **Who is who:** the host is known by their login session. A friend gets a random token in an httpOnly cookie, and only its hash is stored. The group id in the link is 15 random bytes.
 - **Time limit:** the server decides when time is up and sends the seconds left, not a clock time, so a phone with the wrong time shows the same countdown. Closing the link early sets that end time to now, so it needs no second kind of "closed".
 - **Two people at once:** every change locks the group's row. While the order is being placed, changes are refused, so no dish can be left out without anyone noticing.

@@ -1,0 +1,1 @@
+ALTER TABLE "groups" ADD COLUMN "mode" text DEFAULT 'shared' NOT NULL;

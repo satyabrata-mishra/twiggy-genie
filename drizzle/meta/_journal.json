@@ -36,6 +36,13 @@
       "when": 1798218885749,
       "tag": "0004_saved_chats",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798259678717,
+      "tag": "0005_group_mode",
+      "breakpoints": true
     }
   ]
 }
